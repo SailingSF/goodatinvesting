@@ -1,0 +1,37 @@
+{
+  "note": "Swap any PNG file in assets/ to customize visuals. Anchors specify the bottom-center isometric ground point (x, y) in pixels.",
+  "tileWidth": 128,
+  "tileHeight": 64,
+  "sprites": {
+    "tiles/floor_air.png": { "w": 128, "h": 74, "ax": 64, "ay": 64 },
+    "tiles/floor_liquid.png": { "w": 128, "h": 74, "ax": 64, "ay": 64 },
+    "tiles/floor_miner.png": { "w": 128, "h": 74, "ax": 64, "ay": 64 },
+    "tiles/floor_locked.png": { "w": 128, "h": 74, "ax": 64, "ay": 64 },
+    "pods/a100.png": { "w": 148, "h": 152, "ax": 74, "ay": 146 },
+    "pods/h100.png": { "w": 148, "h": 152, "ax": 74, "ay": 146 },
+    "pods/h200.png": { "w": 148, "h": 152, "ax": 74, "ay": 146 },
+    "pods/b200.png": { "w": 148, "h": 152, "ax": 74, "ay": 146 },
+    "pods/b300.png": { "w": 148, "h": 156, "ax": 74, "ay": 150 },
+    "pods/mi300x.png": { "w": 148, "h": 156, "ax": 74, "ay": 150 },
+    "pods/gb200.png": { "w": 148, "h": 176, "ax": 74, "ay": 170 },
+    "pods/gb300.png": { "w": 148, "h": 176, "ax": 74, "ay": 170 },
+    "pods/mi355x.png": { "w": 148, "h": 172, "ax": 74, "ay": 166 },
+    "pods/rubin.png": { "w": 148, "h": 180, "ax": 74, "ay": 174 },
+    "infra/substation.png": { "w": 148, "h": 156, "ax": 74, "ay": 150 },
+    "infra/chiller.png": { "w": 148, "h": 144, "ax": 74, "ay": 138 },
+    "infra/cdu.png": { "w": 148, "h": 168, "ax": 74, "ay": 162 },
+    "infra/miner_box.png": { "w": 148, "h": 152, "ax": 74, "ay": 146 },
+    "infra/campus_plant.png": { "w": 168, "h": 168, "ax": 84, "ay": 160 },
+    "infra/tech.png": { "w": 96, "h": 96, "ax": 48, "ay": 92 }
+  },
+  "portraits": {
+    "cfo": "portraits/cfo.png",
+    "gpu_ceo": "portraits/gpu_ceo.png",
+    "banker": "portraits/banker.png",
+    "ops_lead": "portraits/ops_lead.png",
+    "bank_cto": "portraits/bank_cto.png",
+    "lab_exec": "portraits/lab_exec.png",
+    "polymarket": "portraits/polymarket.png",
+    "influencer": "portraits/influencer.png"
+  }
+}

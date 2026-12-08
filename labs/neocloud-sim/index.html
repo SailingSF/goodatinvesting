@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MegaWatt Tycoon — AI Datacenter Tycoon Game | GoodAtInvesting Labs</title>
+    <meta name="description" content="Finance, build and survive an AI neocloud from 2026 to 2032. Three prices of a megawatt, one balance sheet." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23080c17'/%3E%3Cpath d='M13.5 1 4 13.5h6.2L9 23l10-13.2h-6.3L13.5 1z' fill='%23facc15'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Silkscreen:wght@400;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-3L56JJV28F"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() { dataLayer.push(arguments); }
+      gtag('js', new Date());
+      gtag('config', 'G-3L56JJV28F');
+    </script>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- TOP HUD -->
+      <header class="topbar">
+        <div class="brand-cluster">
+          <a href="../" class="back-link" title="Back to GoodAtInvesting Labs">← LABS</a>
+          <div class="brand-title">
+            <span class="pixel-logo"><svg class="bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 1 4 13.5h6.2L9 23l10-13.2h-6.3L13.5 1z"/></svg>MEGAWATT<em>TYCOON</em></span>
+            <span class="scenario-pill" id="hud-scenario">REALITY</span>
+          </div>
+          <a href="https://goodatinvesting.com/website/gpu-unit-economics/" target="_blank" rel="noopener" class="post-link">
+            The 6.7× Spread Post ↗
+          </a>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi">
+            <span class="kpi-lbl">CASH</span>
+            <span class="kpi-val" id="kpi-cash">$26.0M</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-lbl">DEBT</span>
+            <span class="kpi-val" id="kpi-debt">$0.0M</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-lbl">POWER</span>
+            <span class="kpi-val" id="kpi-mw">0.00 / 1.2 MW</span>
+          </div>
+        </div>
+
+        <div class="transport">
+          <button id="btn-reality" class="btn-danger hidden" title="Turn off Twitter Math and enable real colo, 13% spares & Polymarket curves!">
+            ⚡ TURN ON REALITY
+          </button>
+          <div class="date-box">
+            <div class="date-top">
+              <span id="hud-date">Dec 2026</span>
+              <span id="hud-clock-state" class="clock-pill paused">PAUSED</span>
+            </div>
+            <div class="month-tick-bar" title="Current month billing countdown"><div id="hud-month-tick"></div></div>
+            <div class="date-bar" title="Campaign progress (2026–2032)"><div id="hud-progress"></div></div>
+          </div>
+          <div class="speed-group">
+            <button id="btn-pause" class="spd-btn play-cta" title="Pause / Play (Space)">▶ Play</button>
+            <button data-speed="1" class="spd-btn active">1×</button>
+            <button data-speed="2" class="spd-btn">2×</button>
+            <button data-speed="4" class="spd-btn">4×</button>
+            <button id="btn-step" class="spd-btn" title="Advance 1 Month">+1M</button>
+          </div>
+          <button id="btn-mute" class="icon-btn" title="Toggle Retro SFX">🔊</button>
+          <button id="btn-new" class="icon-btn" title="Scenarios / New Game">↺</button>
+        </div>
+      </header>
+
+      <!-- CFO STATUS BAR: am I OK, why, and what's coming -->
+      <div id="cfo-bar" class="cfo-bar lvl-idle"></div>
+
+      <!-- MAIN PLAY AREA -->
+      <main class="workspace">
+        <!-- LEFT/CENTER COLUMN: ISOMETRIC FLOOR + LIVE TELEMETRY STRIP -->
+        <section class="left-col">
+          <div class="stage-wrap">
+            <canvas id="iso-canvas"></canvas>
+
+            <div class="stage-overlay-top">
+              <div id="placement-banner" class="placement-banner hidden">
+                <span id="placement-text">Placing B200 HGX Pod — Click any green bay</span>
+                <button id="btn-cancel-place" class="mini-btn">ESC Cancel</button>
+              </div>
+              <div id="toast-stack" class="toast-stack"></div>
+            </div>
+
+            <!-- POD INSPECTOR POPUP (when a pod is clicked) -->
+            <div id="pod-inspector" class="pod-inspector hidden"></div>
+
+            <div class="stage-overlay-bottom">
+              <div class="cam-controls">
+                <button id="btn-toggle-telemetry" class="mini-btn" title="Toggle Live Finance Charts">▴ Charts</button>
+                <button id="btn-zoom-in" class="mini-btn" title="Zoom In">+</button>
+                <button id="btn-zoom-out" class="mini-btn" title="Zoom Out">−</button>
+                <button id="btn-center" class="mini-btn" title="Recenter Camera">Center</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- LIVE FINANCIAL CHARTS (collapsed by default; CFO bar carries the headline numbers) -->
+          <div id="telemetry-dock" class="telemetry-dock hidden">
+            <div class="tele-card">
+              <div class="tele-head">
+                <span>REVENUE vs. COSTS &amp; MARGIN</span>
+                <strong id="tele-margin" class="tele-val">—</strong>
+              </div>
+              <canvas id="tele-chart-margin" class="tele-canvas"></canvas>
+              <div class="tele-legend">
+                <span style="color:#10b981">━ Rev</span>
+                <span style="color:#f59e0b">━ Cash Costs</span>
+                <span style="color:#38bdf8">┄ EBITDA Margin</span>
+              </div>
+            </div>
+
+            <div class="tele-card">
+              <div class="tele-head">
+                <span>CASH vs. DEBT &amp; EQUITY</span>
+                <strong id="tele-leverage" class="tele-val">0.0× Debt/EBITDA</strong>
+              </div>
+              <canvas id="tele-chart-balance" class="tele-canvas"></canvas>
+              <div class="tele-legend">
+                <span style="color:#10b981">━ Cash</span>
+                <span style="color:#ef4444">━ Debt</span>
+                <span style="color:#38bdf8">━ Equity</span>
+              </div>
+            </div>
+
+            <div class="tele-card">
+              <div class="tele-head">
+                <span>FLEET $/MW-YR vs. 6.7× SPREAD</span>
+                <strong id="tele-mwrev" class="tele-val">$0.0M/MW</strong>
+              </div>
+              <canvas id="tele-chart-spread" class="tele-canvas"></canvas>
+              <div class="tele-legend">
+                <span style="color:#ec4899">━ Yours</span>
+                <span style="color:#10b981">┄ $22.5M 5Y</span>
+                <span style="color:#f59e0b">┄ $14.9M BE</span>
+                <span style="color:#64748b">┄ $7.5M TPU</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT COMMAND DRAWER -->
+        <aside class="drawer">
+          <nav class="drawer-tabs">
+            <button class="tab-btn active" data-tab="deals">Deals</button>
+            <button class="tab-btn" data-tab="build">Build</button>
+            <button class="tab-btn" data-tab="capital">Debt</button>
+            <button class="tab-btn" data-tab="market">Market</button>
+          </nav>
+
+          <div class="drawer-body" id="drawer-body"></div>
+        </aside>
+      </main>
+
+      <!-- BOTTOM TICKER TAPE -->
+      <footer class="ticker-bar">
+        <span class="ticker-tag">ORNN / POLYMARKET</span>
+        <div class="ticker-track">
+          <div class="ticker-content" id="ticker-content"></div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- SCENARIO / TITLE MODAL -->
+    <div id="modal-start" class="modal-backdrop">
+      <div class="modal-card start-card">
+        <div class="start-hero">
+          <div class="start-sprites">
+            <img src="./assets/pods/b200.png" alt="B200 Pod" />
+            <img src="./assets/pods/rubin.png" alt="Vera Rubin NVL72" />
+            <img src="./assets/infra/miner_box.png" alt="Bitcoin miner site" />
+            <img src="./assets/infra/tech.png" alt="Ops Tech" />
+          </div>
+          <p class="eyebrow">GoodAtInvesting Labs · Based on "The Three Prices of a Megawatt"</p>
+          <h1 class="logo-hero"><svg class="bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 1 4 13.5h6.2L9 23l10-13.2h-6.3L13.5 1z"/></svg><span>MEGAWATT</span><span class="tycoon">TYCOON</span></h1>
+          <p class="logo-tag">$50M · $22.5M · $7.5M &mdash; three prices for the same megawatt.</p>
+          <p class="start-sub">
+            Run an AI neocloud from Dec 2026 to Dec 2032. Borrow against contracts, choose between shortage-priced spot and boring locks, chase cheap power, and try not to get liquidated when the 2028 Polymarket curve and the TPU v7 ceiling arrive.
+          </p>
+          <p class="start-rules"><b>Score</b> = equity MOIC in Dec 2032 &nbsp;·&nbsp; <b>Game over</b> = cash below −$5M for 2 straight months</p>
+        </div>
+
+        <div class="scenario-grid" id="scenario-grid"></div>
+
+        <div class="start-tips">
+          <span><strong>1. Lever up:</strong> <b>Deals</b> sign a contract and finance 85% of the GPUs with SPV/DDTL debt. Lock rates fall every month as the forward curve rolls down.</span>
+          <span><strong>2. Spot or lock:</strong> <b>Market</b> charts every chip's spot rate against today's contract offers and makes the call for you.</span>
+          <span><strong>3. Power physics:</strong> Old chips die when rent drops below power + colo. After the Apr 2028 halving, bitcoin miners offer <b>$0/kWh</b> power that keeps air-cooled racks alive.</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- EVENT DILEMMA MODAL -->
+    <div id="modal-event" class="modal-backdrop hidden">
+      <div class="modal-card event-card">
+        <div class="event-header">
+          <img id="event-portrait" class="event-portrait" src="./assets/portraits/cfo.png" alt="Character portrait" />
+          <div>
+            <div class="event-speaker" id="event-speaker">Sweating CFO</div>
+            <h2 id="event-title">Event Title</h2>
+          </div>
+        </div>
+        <p class="event-body" id="event-body"></p>
+        <div class="event-choices" id="event-choices"></div>
+      </div>
+    </div>
+
+    <!-- POST-MORTEM TEAR SHEET MODAL -->
+    <div id="modal-end" class="modal-backdrop hidden">
+      <div class="modal-card end-card" id="end-card-content"></div>
+    </div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
