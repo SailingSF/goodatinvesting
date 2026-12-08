@@ -29,7 +29,7 @@
          <hr>
 
          <h2>The 6.7× Spread</h2>
-            <p>Back-of-the-envelope GPU math looks like a printing press. Buy an Nvidia B200 for roughly <strong>$58,000</strong> (or an H100 for <strong>$38,000</strong>), rent it out at <strong>$9.66/hr</strong> ($84,600 a year if it runs nonstop; $27,300 on an H100 at $3.12/hr), and pay for electricity. A B200 draws about 1.71 kW all-in, which is 14,980 kWh over a year. Even at <strong>$0.15/kWh</strong> (basically residential rates, double what a big datacenter pays), that is only <strong>$2,247 a year</strong> in power ($1,800 for an H100 at 1.37 kW). Toss in another ~$3,000 a year for rack space and you still look like you earn your entire purchase price back in nine months, followed by five years of pure profit. Whenever a business looks like a nine-month money printer in a spreadsheet, somebody left out a line item.</p>
+            <p>Buying GPUs and renting them out looks like a printing press. Buy an Nvidia B200 for roughly <strong>$58,000</strong> (or an H100 for <strong>$38,000</strong>), rent it out at <strong>$9.66/hr</strong> ($84,600 a year if it runs nonstop; $27,300 on an H100 at $3.12/hr), and pay for nominal electricity and floorspace costs. A B200 draws about 1.71 kW all-in, which is 14,980 kWh over a year. Even at <strong>$0.15/kWh</strong> (basically residential rates, double what a big datacenter pays), that is only <strong>$2,247 a year</strong> in power ($1,800 for an H100 at 1.37 kW). Toss in another ~$3,000 a year for rack space and you still look like you earn your entire purchase price back in nine months, followed by five years of pure profit. Whenever a business looks like a nine-month money printer in a spreadsheet, there might be something missing.</p>
 
             <p>Now look at what one megawatt of AI compute actually costs across the real market in late November 2026:</p>
 
@@ -53,19 +53,19 @@
             <p>The short version upfront:</p>
 
             <ul>
-                <li><strong>1-year GPU paybacks are a shortage illusion.</strong> Real cooling, 13% spares, 5-year contract rates, and 8.7% debt push GB300 NVL72 payback to <strong>3.6 years</strong> (<strong>2.8</strong> bulk). Neoclouds also need <strong>+69% more revenue/hr</strong> than hyperscalers to break even on the same B200, because Big Tech gets bulk hardware discounts, owns its buildings, borrows at ~5% vs. ~9%, runs fuller fleets, and has no sales team (see Price #1).</li>
-                <li><strong>No single chip wins everywhere.</strong> TPU v7 leads FP8 and memory bandwidth per MW, MI355X undercuts B200 on mid-speed MoE inference, and Nvidia dominates ultra-low latency and FP4. Memory fit and software compatibility split buyers cleanly between multi-GW frontier labs (Anthropic) and enterprises self-hosting open-weight models on dedicated compute (like a bank running Kimi K3).</li>
-                <li><strong>Power physics, not wear, kills old GPUs.</strong> Even a <strong>$0</strong> A100 costs <strong>$0.089/M tokens</strong> in cash power and space, more than buying and running a brand-new B200 all-in (<strong>$0.062/M</strong> neocloud; <strong>$0.037/M</strong> hyperscaler).</li>
-                <li><strong>Polymarket prices sticky 2027 shortages, then a −15% to −25%/yr drop in 2028.</strong> Median forward rents pay back B200, B300, and H200 inside two years (128%–137%), while leaving H100 nearly half unpaid (56%). At the 25th percentile, none pay back in two years (21%–79%).</li>
-                <li><strong>Merchant rentals and hyperscale base-load are splitting apart.</strong> Software friction makes cheaper AMD boxes lose money for spot landlords (−13.7% to −4.7% IRR), keeping Nvidia dominant in rentals, while custom ASICs strip out Nvidia's <strong>74.8% gross margin</strong> ($18.8M–$25.9M/MW) to price tokens 3× below neocloud break-even.</li>
+                <li><strong>1-year GPU paybacks are an illusion.</strong> Real cooling, 13% spares, 5-year contract rates, and 8.7% debt push GB300 NVL72 payback to <strong>3.6 years</strong> (<strong>2.8</strong> bulk). Neoclouds also need <strong>+69% more revenue/hr</strong> than hyperscalers to break even on the same B200, because Big Tech gets bulk hardware discounts, owns its buildings, borrows at ~5% vs. ~9%, runs fuller fleets, and has no sales team (see Price #1).</li>
+                <li><strong>No single chip wins everywhere.</strong> Google's TPU v7 leads FP8 and memory bandwidth per MW, MI355X undercuts B200 on mid-speed Mixture of Experts inference, and Nvidia dominates ultra-low latency and FP4. Memory fit and software compatibility split buyers cleanly between multi-GW frontier labs (Anthropic) and enterprises self-hosting open-weight models on dedicated compute (an enterprise like a bank running Kimi K3 with proprietary data).</li>
+                <li><strong>Physics, not wear, puts old GPUs into financial retirement.</strong> Even a <strong>$0</strong> A100 costs <strong>$0.089/M tokens</strong> in cash with power and space, more than buying and running a brand-new B200 all-in (<strong>$0.062/M</strong> for a neocloud).</li>
+                <li><strong>Polymarket prices 2027 shortages, then a −15% to −25%/yr drop in 2028.</strong> Median forward rents pay back B200, B300, and H200 inside two years (128%–137%), while leaving H100 nearly half unpaid (56%). At the 25th percentile of forward rates, none pay back in two years (21%–79%).</li>
+                <li><strong>Merchant rentals and hyperscale base-load are splitting apart.</strong> Software friction makes cheaper AMD boxes lose money for spot landlords (−13.7% to −4.7% IRR), keeping Nvidia dominant in rentals, while custom ASICs (Google TPUs, Amazon Trainium) strip out Nvidia's <strong>74.8% gross margin</strong> ($18.8M–$25.9M/MW) to price tokens 3× below neocloud break-even.</li>
             </ul>
 
          <hr>
 
          <h2>Price #1: The Hardware Bill, From 8-GPU Boxes to $5.7M Liquid Racks</h2>
-            <p>Starting with the metal. Most casual GPU math still assumes the world looks like 2023: an air-cooled 8-GPU server bolted into a normal rack, drawing 10 kilowatts, where if one chip dies you swap a box and move on.</p>
+            <p>Starting with the metal you plug your chips in to. Most casual GPU math still assumes the world looks like 2023: an air-cooled 8-GPU server bolted into a normal rack, drawing 10 kilowatts, where if one chip dies you swap a box and move on.</p>
 
-            <p>Rule for Nvidia's naming alphabet soup: H100, H200, B200, and B300 (HGX) are air-cooled 8-GPU servers (10.2–15.0 kW per box). Put a G in front (<strong>GB200 NVL72</strong> and <strong>GB300 NVL72</strong>) and you are looking at a 72-GPU, direct-to-chip liquid-cooled cabinet with Nvidia Grace CPUs drawing <strong>132–140 kW</strong> in a single rack and costing <strong>$3.9M</strong> to <strong>$5.7M</strong> deployed with networking, coolant distribution, and storage. Wiring 72 GPUs into one NVLink domain makes frontier Mixture-of-Experts models much faster. It also changes the capital intensity and failure math completely.</p>
+            <p>Rule for Nvidia's naming alphabet soup: H100, H200, B200, and B300 (HGX) are air-cooled 8-GPU servers (10.2–15.0 kW per box). Put a G in front (<strong>GB200 NVL72</strong> and <strong>GB300 NVL72</strong>) and you are looking at a 72-GPU, direct-to-chip liquid-cooled cabinet with Nvidia Grace CPUs drawing <strong>132–140 kW</strong> in a single rack and costing <strong>$3.9M</strong> to <strong>$5.7M</strong> deployed with networking, coolant distribution, and storage. Wiring 72 GPUs into one NVLink domain makes frontier Mixture-of-Experts models much faster. It also changes the capital intensity and failure math.</p>
 
             <img class="matplot-wide" alt="Deployed capex per GPU and per megawatt jumps past $40M/MW on Blackwell Ultra" src="/website/gpu-unit-economics/images/01_capex_per_mw.png">
 
@@ -73,15 +73,15 @@
 
             <ul>
                 <li>H100 HGX (<strong>$29.9M/MW</strong>) and GB200 NVL72 (<strong>$29.5M/MW</strong>) sit right around $30M/MW.</li>
-                <li>H200 HGX jumps to <strong>$38.2M/MW</strong> because you pay $48.8k per chip for 76% more HBM3e inside the same power envelope.</li>
-                <li><strong>GB300 NVL72</strong> jumps to <strong>$40.7M/MW</strong> at street quotes ($79.2k installed per GPU), or <strong>$33.6M/MW</strong> with a 17.5% hyperscaler volume discount. That step-change explains why CoreWeave's disclosed equipment cost per active megawatt jumped from <strong>$26.5M/MW</strong> in Q2 2026 to <strong>$31.8M/MW</strong> in Q3 as Blackwell Ultra began landing.</li>
+                <li>H200 HGX jumps to <strong>$38.2M/MW</strong> because you pay $48.8k per chip for 76% more HBM3e (memory) inside the same power envelope.</li>
+                <li><strong>GB300 NVL72</strong> jumps to <strong>$40.7M/MW</strong> at street quotes ($79.2k installed per GPU), or <strong>$33.6M/MW</strong> with a 17.5% hyperscaler volume discount. That step-change explains why CoreWeave's disclosed equipment cost per active megawatt jumped from <strong>$26.5M/MW</strong> in Q2 2026 to <strong>$31.8M/MW</strong> in Q3 as Blackwell Ultra began landing, so this is already validated in financial statements.</li>
             </ul>
 
-            <p>The hardware check is only the first surprise. Even though big datacenters pay closer to $0.08/kWh wholesale (about half residential power), naive spreadsheets still miss the real running bill. Real operating costs run <strong>1.3× to 1.8× higher</strong> than simple power plus air colocation ($0.43/hr on H100, $0.66/hr on GB300), for two less obvious reasons:</p>
+            <p>The hardware check is only the first surprise. Even though big datacenters pay closer to $0.08/kWh for wholesale electricity (about half residential power), naive spreadsheets still miss the real running bill. Real operating costs run <strong>1.3× to 1.8× higher</strong> than simple power plus floor space rent ($0.43/hr on H100, $0.66/hr on GB300), for two less obvious reasons:</p>
 
             <ol>
                 <li><strong>Liquid cooling saves power overhead but costs more in rent.</strong> Direct-to-chip liquid cooling cuts Power Usage Effectiveness (PUE, total facility power divided by server power) from 1.30 to 1.15. Nice, except wholesale liquid-cooled colocation averages <strong>$220/kW-month</strong> versus <strong>$172.50/kW-month</strong> for air-cooled halls, plus ~3%/yr for OEM warranties and replacements.</li>
-                <li><strong>The spare-GPU tax.</strong> Large GPU clusters break constantly. During Meta's 54-day Llama 3 training run on 16,384 H100s, the cluster hit <strong>419 unexpected interruptions</strong> (roughly one every three hours, 59% of them GPU or HBM failures). On 8-GPU air-cooled boxes, top operators keep about <strong>4%</strong> of nodes idle as hot spares. On a 72-GPU NVL72 cabinet, one bad tray or link has an 18× larger blast radius. Meta disclosed that its Prometheus NVL72 supercluster runs <strong>64 active GPUs and 8 in-rack spares</strong> per cabinet, plus ~2% spare racks: <strong>13.0% of the entire fleet sitting in reserve</strong>. Meta had to buy 37,656 GPUs to keep 32,768 running. Imagine buying eight cars because you need seven to make it to work.</li>
+                <li><strong>The spare-GPU tax.</strong> Large GPU clusters break constantly. During Meta's 54-day Llama 3 training run on 16,384 H100s, the cluster hit <strong>419 unexpected interruptions</strong> (roughly one every three hours, 59% of them GPU or HBM failures). On 8-GPU air-cooled boxes, top operators keep about <strong>4%</strong> of nodes idle as hot spares. On a 72-GPU NVL72 cabinet, one bad tray or link has an 18× larger blast radius. Meta disclosed that its Prometheus NVL72 supercluster runs <strong>64 active GPUs and 8 in-rack spares</strong> per cabinet, plus ~2% spare racks: <strong>13.0% of the entire fleet sitting in reserve</strong>. Meta had to buy 37,656 GPUs to keep 32,768 running.</li>
             </ol>
 
             <p>Carrying 13% spares forces every billable GPU to absorb <strong>+14.9% extra capex and operating cost</strong>. On GB300 NVL72, $79.2k of installed hardware becomes <strong>$91.0k per active GPU</strong>, and cash running costs reach <strong>$1.18/hr ($5.32M/MW-yr)</strong>, compared to <strong>$0.56/hr</strong> on H100, <strong>$0.79/hr</strong> on B200, and <strong>$1.02/hr</strong> on GB200 ($4.87M/MW-yr).</p>
@@ -98,7 +98,7 @@
                 <li><strong>4.7 years:</strong> Price the rack at normalized post-shortage retail ($5.00/hr, 85% utilization).</li>
             </ul>
 
-            <p>To sanity-check my bottom-up cost model against industry reality, I plugged hyperscaler inputs (20% bulk discount, owned datacenters, $0.065/kWh power, 5% WACC, 90% utilization, zero external sales team) into the exact same math and compared it to SemiAnalysis's InferenceX owned TCO benchmarks. Across seven Nvidia systems, my model lands within <strong>+5.2% on average</strong> and hits <strong>exact matches</strong> on H100 ($1.17 vs. $1.17/hr) and B200 ($1.72 vs. $1.73/hr).</p>
+            <p>To sanity-check my bottom-up cost model against industry reality, I plugged hyperscaler inputs (20% bulk discount, owned datacenters, $0.065/kWh power, 5% WACC (cost of capital), 90% utilization, zero external sales team) into the same equation and compared it to SemiAnalysis's InferenceX owned TCO benchmarks. Across seven Nvidia systems, my model lands within <strong>+5.2% on average</strong> and hits <strong>exact matches</strong> on H100 ($1.17 vs. $1.17/hr) and B200 ($1.72 vs. $1.73/hr).</p>
 
             <p>That calibration isolates the <strong>+69% neocloud cost wedge</strong>:</p>
 
@@ -127,7 +127,7 @@
                 <li><strong>Strip out "2:4 sparsity."</strong> Chipmakers double headline TFLOPS by assuming half your weights are zeros in a tidy pattern. Almost nobody trains frontier models that way. It is the silicon version of Adjusted EBITDA, so I used <strong>dense</strong> FLOPs only.</li>
                 <li><strong>Precision jumps (BF16 → FP8 → FP4).</strong> Cutting bit-width multiplies compute 2× to 4× when natively supported (A100 stops at BF16; H100/H200/MI300X/TPU v7 stop at FP8; Blackwell and MI355X add native FP4).</li>
                 <li><strong>Peak FLOPs aren't real FLOPs (MFU).</strong> Model FLOPs Utilization (the share of peak math actually doing training work after waiting on memory and cables) sits between <strong>26% and 48%</strong>.</li>
-                <li><strong>Training is compute-bound; decode is memory-bound.</strong> Training and prompt prefill crunch huge math batches at once. Generating answers word-by-word ("decode") streams the active model out of High-Bandwidth Memory (HBM) on every token, so <strong>HBM bandwidth (TB/s)</strong>, <strong>capacity (GB)</strong>, and user speed (<strong>tok/s/user</strong>) run the show.</li>
+                <li><strong>Training is compute-bound; decode is memory-bound.</strong> Training and prompt prefill crunch huge batches at once. Serving responses word-by-word ("decode") streams the active model out of High-Bandwidth Memory (HBM) on every token, so <strong>HBM bandwidth (TB/s)</strong>, <strong>capacity (GB)</strong>, and user speed (<strong>tok/s/user</strong>) run the show.</li>
             </ul>
 
             <p>Because datacenters run out of electricity long before they run out of floor space, the honest way to compare all 16 chips is <strong>per megawatt of all-in power</strong>.</p>
@@ -160,7 +160,7 @@
          <h3>Why Different Buyers Want Different Chips (and When)</h3>
             <p>If TPU v7 wins on FP8 tokens per dollar, MI355X beats B200 at standard MoE speeds, and B200 crushes H200 by 3× on throughput, why is anyone still paying $6.48/hr for an H200 or $9.50/hr for a B300?</p>
 
-            <p>Because <strong>memory fit</strong>, <strong>software compatibility</strong>, and <strong>fleet scale</strong> split the market into completely different buyers. Picture two concrete customers in late 2026: <strong>a major bank</strong> that won't send client data to a third-party API and instead self-hosts an open-weight model (like Moonshot's Kimi K3) on dedicated compute, versus <strong>Anthropic</strong>, a frontier lab training and serving its own models across a multi-gigawatt fleet.</p>
+            <p>Because <strong>memory fit</strong>, <strong>software compatibility</strong>, and <strong>fleet scale</strong> split the market into completely different buyers. Picture two concrete customers in late 2026: <strong>a major bank</strong> that won't send client data to a third-party API and instead hosts an open-weight model (like Moonshot's Kimi K3) on dedicated compute, versus <strong>Anthropic</strong>, a frontier lab training and serving its own models across a multi-gigawatt fleet.</p>
 
          <h4>The Memory Cliff (Fitting the Model in One Box)</h4>
             <p>Modern open-weight models use Mixture-of-Experts (MoE) so each token only runs a slice of the network. <strong>Kimi K3</strong> (mid-2026) has <strong>2.8 trillion total parameters</strong> but activates only <strong>104 billion per token</strong> (16 of 896 routed experts plus two shared experts) with a 1-million-token context window.</p>
@@ -218,7 +218,7 @@
             </table>
             </div>
 
-            <p>Spilling a model across two servers adds latency and ops headaches. For a bank self-hosting Kimi K3 on dedicated hardware, <strong>an 8-GPU B300 (or MI355X) is the smallest box that fits cleanly</strong>, without rewiring for a $5.7M, 140 kW liquid-cooled NVL72. For smaller 70B–400B open models with long financial-document context, <strong>one 8-GPU H200 (1.13 TB)</strong> clears the single-node wall where H100 (640 GB) chokes. Keep that in mind for the retirement-clock section, it explains a huge rental anomaly.</p>
+            <p>Spilling a model across two servers adds latency and ops headaches. For our bank hosting Kimi K3 on dedicated hardware, <strong>an 8-GPU B300 (or MI355X) is the smallest box that fits cleanly</strong>, without rewiring for a $5.7M, 140 kW liquid-cooled NVL72. For smaller 70B–400B open models with long context, <strong>one 8-GPU H200 (1.13 TB)</strong> clears the single-node wall where H100 (640 GB) chokes. Keep that in mind for the retirement-clock section, it explains a huge rental anomaly.</p>
 
          <h4>Software Compatibility vs. Compiler Headcount</h4>
             <p>An enterprise like a bank has compliance officers and a ten-person ML team, not 250 compiler PhDs who wake up excited to hand-tune attention kernels for a new chip. It cannot drop a Google TPU v7 pod into its New Jersey cage (TPUs are cloud-only or multi-GW Broadcom deals), and it won't spend six weeks debugging kernels when an open model ships new attention layers (like Kimi K3's hybrid Delta/Latent Attention). Paying Nvidia's markup so a checkpoint boots in vLLM, SGLang, or TensorRT-LLM on Monday morning is cheap compared to hiring a compiler division. (AMD's Day-0 8× MI355X Kimi K3 support shows ROCm is closing the gap, if you have the infra talent to run it.)</p>
@@ -288,13 +288,15 @@
                 <li><strong>A100 parity drops to $0.34/hr</strong> (9.3% × $3.70), <em>below</em> the <strong>$0.39/hr</strong> black vertical tick for cash electricity and colocation.</li>
             </ul>
 
+            <p>Shortages in the GPU market are leading to higher prices for older chips due to scarcity. The efficient market hypothesis (EMH truther over here) says that can't continue.</p>
+
             <p>That leads straight to the <strong>Free GPU Paradox</strong>.</p>
 
-            <p>People argue endlessly about how many years a GPU physically lasts before transistors burn out. Wrong question. <strong>GPUs don't die of old age; their datacenter power slot gets evicted by newer and better chips.</strong></p>
+            <p>People argue endlessly about how many years a GPU physically lasts before transistors burn out. That's the wrong question. <strong>GPUs don't die of old age; their datacenter power slot gets evicted by newer and better chips.</strong></p>
 
             <img class="matplot-wide" alt="Even a free A100 costs more in cash power per token than a brand-new B200 all-in — and keeping Blackwell alive 6+ years requires post-FP4 gains to slow" src="/website/gpu-unit-economics/images/02_retirement_crossover.png">
 
-            <p>Look at Panel A. If someone drops a pallet of fully paid-off <strong>A100s</strong> on your loading dock for <strong>$0</strong>, the rational move is to politely decline (or sell them to whoever hasn't read the power bill). Zero purchase price, zero depreciation, zero interest: just plugging an A100 in and cooling it costs $0.39/hr, or <strong>$0.089 per million tokens</strong>. Buying a <strong>brand-new B200</strong>, financing it, depreciating it, and powering it costs <strong>$0.062/M tokens</strong> for a neocloud and <strong>$0.037/M tokens</strong> for a hyperscaler. The free A100 loses money on every token compared to ripping it out and bolting a B200 into the same megawatt.</p>
+            <p>Look at Panel A. If a pallet full of NVIDIA <strong>A100s</strong> "falls off a truck" in front of your datacenter, the rational move is to call 1-800-GOT-JUNK. Zero purchase price, zero depreciation, zero interest: just plugging an A100 in and cooling it costs $0.39/hr, or <strong>$0.089 per million tokens</strong>. Buying a <strong>brand-new B200</strong>, financing it, depreciating it, and powering it costs <strong>$0.062/M tokens</strong> for a neocloud and <strong>$0.037/M tokens</strong> for a hyperscaler. The free A100 loses money on every token compared to ripping it out and bolting a B200 into the same megawatt.</p>
 
             <p>Even a <strong>free H100's</strong> pure cash opex (<strong>$0.041/M</strong>) already costs <em>more</em> than a hyperscaler's <strong>all-in</strong> cost to buy and run a brand-new B200 (<strong>$0.037/M</strong>). Once power is tight and Blackwell is available, Hopper's clock is already ticking.</p>
 
@@ -302,10 +304,10 @@
 
             <ul>
                 <li>From 2020 to 2025 (A100 → H100 → B200), tokens per megawatt compounded at <strong>44%/yr</strong>, turbocharged by one-time precision cuts (FP16 → FP8 → FP4). At 44%/yr, a chip hits cash-cost death in <strong>3.6 years</strong> (<strong>2.4 years</strong> in a tight power market).</li>
-                <li>To earn the <strong>5.0 to 7.2-year economic life</strong> most operators depreciate over, post-FP4 hardware progress has to slow to <strong>20%–30%/yr</strong> now that shrinking bit-width further gets harder.</li>
+                <li>To earn the <strong>5.0 to 7.2-year economic life</strong> most operators depreciate over, hardware progress has to slow to <strong>20%–30%/yr</strong> (which is actually reasonable because halving the size of your Floating Point bits is a one time thing).</li>
             </ul>
 
-            <p>Early check on whether silicon is slowing down: Nvidia's October 2026 <strong>Vera Rubin NVL72</strong> datasheet (207 kW midpoint, 35 PF dense NVFP4, 19.44 TB/s HBM4 per GPU) already promises <strong>1.58× more dense NVFP4 FLOPs/MW</strong> and <strong>1.64× more HBM4 bandwidth/MW</strong> than GB300 NVL72 in roughly one year. If real serving converts even two-thirds of that jump, the retirement clock isn't slowing down yet.</p>
+            <p>Early check on whether silicon is slowing down: Nvidia's October 2026 <strong>Vera Rubin NVL72</strong> datasheet (207 kW midpoint, 35 PF dense NVFP4, 19.44 TB/s HBM4 per GPU) already promises <strong>1.58× more dense NVFP4 FLOPs/MW</strong> and <strong>1.64× more HBM4 bandwidth/MW</strong> than GB300 NVL72 in roughly one year. If real serving converts even two-thirds of that jump, the retirement clock isn't slowing down just yet.</p>
 
          <hr>
 
@@ -395,7 +397,7 @@
 
             <p>Invert that $0.031–$0.036/M ASIC floor back onto an Nvidia B200 and you get the post-shortage ceiling: <strong>even a completely paid-off B200 can earn no more than $0.98–$1.15/hr gross</strong>. Subtract $0.79/hr of cash running costs and a debt-free Blackwell GPU nets just <strong>$0.19–$0.36/hr</strong>.</p>
 
-            <p>That doesn't kill Nvidia tomorrow (enterprises self-hosting open models still need turnkey B300 boxes, frontier labs still need NVLink for R&amp;D, and ASICs take years to scale). It <em>does</em> kill the fantasy that paid-off GPUs sit around printing $4/hr in Years 6, 7, and 8.</p>
+            <p>That doesn't kill Nvidia tomorrow (enterprises self-hosting open models still need turnkey B300 boxes, frontier labs still need NVLink for R&amp;D, and ASICs take years to scale). It <em>does</em> kill the fantasy that paid-off GPUs sit around printing $4/hr in Years 6, 7, and 8 because those TPUs and Trainium chips are so much more efficient if you're willing to put in the work to use them.</p>
 
          <hr>
 
@@ -412,7 +414,7 @@
                 <li><strong>By 2030, own the physics.</strong> Scaling to <strong>14.9 GW</strong> active by end-2030, <strong>74% (11.0 GW) sits on custom ASICs</strong> (6.0 GW Google/Broadcom TPUs + 5.0 GW AWS Trainium) at $7.5M–$8.8M/MW-yr economics, <strong>13% (2.0 GW) sits on AMD Helios</strong>, and just <strong>12% (1.8 GW) remains on rented Nvidia GPUs</strong>.</li>
             </ul>
 
-            <p>Anthropic isn't anti-Nvidia. It uses Nvidia where Nvidia wins (bridge power, fast R&amp;D, low-latency serving) and refuses to pay a $20M/MW silicon tax on its permanent gigawatts.</p>
+            <p>Anthropic isn't anti-Nvidia. It uses Nvidia where Nvidia wins (bridge power, fast R&amp;D, low-latency serving) and refuses to pay a $20M/MW silicon tax on its permanent gigawatts. Nvidia is the marginal supplier of compute for someone like Anthropic.</p>
 
          <h3>The Landlord: CoreWeave</h3>
             <p>Across the table sits <strong>CoreWeave</strong>, running <strong>1.7 GW</strong> of active power as of September 2026 (<strong>77% liquid-cooled Blackwell NVL72</strong>).</p>
@@ -425,7 +427,7 @@
                 <li><strong>2030 ASIC token ceiling ($1.15/hr gross cap):</strong> <strong>$3.0B → $0.4B (−$2.6B)</strong>.</li>
             </ol>
 
-            <p>You don't need an AI winter, a recession, or a single customer default to wipe out <strong>98.6%</strong> of CoreWeave's theoretical Year 6–8 windfall. Just plug in real liquid-cooling bills, a 6-year life, and Google's TPU math.</p>
+            <p>You don't need an AI winter, a recession, or a single customer default to wipe out <strong>98.6%</strong> of CoreWeave's theoretical Year 6–8 windfall. Just plug in real liquid-cooling bills, a 6-year life, and Google's TPUs as a competitor.</p>
 
             <p>Pure-play GPU landlords don't make their money on Year 6–8 chip salvage. They live on <strong>Year 1–5 take-or-pay contract spreads</strong>, <strong>2027–2028 shortage renewals</strong> on paid-down Hopper fleets (where Polymarket's ~$3/hr 2027 H100 curve is genuinely supportive), and how long custom ASICs take to catch up with frontier demand.</p>
 
