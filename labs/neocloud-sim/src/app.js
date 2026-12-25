@@ -1,15 +1,16 @@
 // Main application loop wiring IsoRenderer, simulation engine, Deals, Infinite Halls, events, audio & UI.
 
 import {
-  assignContract,
+  applyLease,
   borrowDebt,
   evictLosingPods,
   buyPod,
+  deployPods,
   createInitialState,
   getHall,
   getPodSpec,
   leaseHall,
-  quickDeployPod,
+  maxAffordablePods,
   repayDebt,
   scrapPod,
   signContractDeal,
@@ -22,9 +23,12 @@ import { IsoRenderer } from './iso_renderer.js';
 import { sfx } from './audio.js';
 import {
   fmtM,
+  fmtSignedM,
+  getComparablePods,
   renderDrawer,
   renderEndModal,
   renderHud,
+  renderLeaseDesk,
   renderPodInspector,
   renderScenarioModal,
   renderTelemetryDock,
@@ -75,7 +79,7 @@ async function boot() {
       } else {
         refreshUI();
       }
-      showToast(`Bay selected in ${hall.name} — click ⚡ Quick Deploy on any pod!`, 'good');
+      showToast(`Bay selected in ${hall.name} — pick a chip in Build to fill it!`, 'good');
     },
     onPlacePod: (hallId, col, row, podTypeId) => {
       const res = buyPod(state, hallId, col, row, podTypeId);
@@ -112,7 +116,6 @@ async function boot() {
 
   startGame('reality', false);
   document.getElementById('modal-start').classList.remove('hidden');
-  state.paused = true;
 
   requestAnimationFrame(loop);
 }
@@ -125,9 +128,8 @@ function switchTab(tabId) {
   refreshUI();
 }
 
-function startGame(scenarioId, unpause = false) {
+function startGame(scenarioId, announce = true) {
   state = createInitialState(econ, scenarioId, Date.now() % 999999);
-  state.paused = !unpause;
   placementPodType = null;
   selectedPodId = null;
   selectedEmptyBay = null;
@@ -142,9 +144,10 @@ function startGame(scenarioId, unpause = false) {
   renderPodInspector(state, null, inspectorActions());
   refreshUI();
   renderTicker(state);
+  if (!announce) return; // backdrop game behind the title screen
   if (scenarioId === 'twitter') {
     showToast('Twitter Math Active! $0 colo, 0% spares, $10/hr forever. Hit TURN ON REALITY whenever you dare!', 'good');
-  } else if (unpause === false) {
+  } else {
     showToast('Paused at Dec 2026 — sign a Contract-Backed Deal in the Deals tab, then hit ▶ Play!', 'info');
   }
 }
@@ -185,34 +188,7 @@ function drawerActions() {
       showToast(`Opened ${res.hall.name} (+${res.hall.mw_cap.toFixed(1)} MW, ${res.hall.cols * res.hall.rows} bays)!`, 'good');
       refreshUI();
     },
-    onQuickDeploy: (podTypeId) => {
-      let res;
-      if (selectedEmptyBay) {
-        res = buyPod(state, selectedEmptyBay.hallId, selectedEmptyBay.col, selectedEmptyBay.row, podTypeId);
-        if (!res.ok) {
-          // Fall back to any valid open bay if selected bay had wrong cooling
-          res = quickDeployPod(state, podTypeId);
-        }
-      } else {
-        res = quickDeployPod(state, podTypeId);
-      }
-      if (!res.ok) {
-        sfx.warn();
-        showToast(res.reason, 'bad');
-        return;
-      }
-      sfx.build();
-      renderer.spawnSparks(res.pod.col, res.pod.row, '#38bdf8', 18);
-      renderer.spawnPopup(res.pod.col, res.pod.row, `-${fmtM(res.pod.capex)}`, '#f59e0b');
-      renderer.focusHall(res.pod.hallId);
-      selectedPodId = res.pod.id;
-      renderer.selectedPodId = res.pod.id;
-      selectedEmptyBay = null;
-      renderer.selectedEmptyBay = null;
-      showToast(`Quick-deployed ${res.pod.short} into ${getHall(state, res.pod.hallId)?.name || 'campus'}!`, 'good');
-      refreshUI();
-      renderPodInspector(state, res.pod, inspectorActions());
-    },
+    onQuickDeploy: openBuyDesk,
     onSelectPlacePod: (podId) => {
       sfx.click();
       placementPodType = placementPodType === podId ? null : podId;
@@ -283,18 +259,6 @@ function inspectorActions() {
       renderer.selectedPodId = null;
       renderPodInspector(state, null, inspectorActions());
     },
-    onAssignContract: (podId, contractId) => {
-      const res = assignContract(state, podId, contractId);
-      if (!res.ok) {
-        sfx.warn();
-        showToast(res.reason, 'bad');
-        return;
-      }
-      sfx.cash();
-      showToast(`Assigned ${res.contract.name} to ${res.pod.short} #${res.pod.id}`, 'good');
-      refreshUI();
-      renderPodInspector(state, res.pod, inspectorActions());
-    },
     onPrepay: (podId) => {
       const res = takePrepayment(state, podId);
       if (!res.ok) {
@@ -359,11 +323,10 @@ function doStepMonth() {
     if (ev.type === 'fault') {
       sfx.warn();
       renderer.spawnSparks(ev.col, ev.row, '#ef4444', 18);
-      renderer.spawnPopup(ev.col, ev.row, ev.label, '#f87171');
+      renderer.spawnPopup(ev.col, ev.row, ev.label, '#f87171', 1);
     } else if (ev.type === 'second_life') {
       sfx.warn();
-      renderer.spawnPopup(ev.col, ev.row, ev.label, '#d8b4fe');
-      showToast(`Contract ended: ${ev.label}!`, 'info');
+      renderer.spawnPopup(ev.col, ev.row, '2ND LIFE', '#d8b4fe', 1);
     } else if (ev.type === 'margin_call') {
       sfx.alert();
       showToast(ev.label, 'bad');
@@ -398,10 +361,117 @@ function doStepMonth() {
     return;
   }
 
+  // Contracts that just ended: one decision per chip type. Dilemmas wait for a quieter month.
+  const ended = state.lastTickEvents.filter((ev) => ev.type === 'second_life').map((ev) => state.pods.find((p) => p.id === ev.podId));
+  if (ended.length) {
+    const groups = Object.values(Object.groupBy(ended, (p) => p.typeId)).map((pods) => pods.map((p) => p.id));
+    openRenewals(groups);
+    return;
+  }
+
   const dilemma = maybePickCrisis(state) || maybePickEvent(state);
   if (dilemma) {
     showEventModal(dilemma);
   }
+}
+
+// Freeze time and compare every option for a group of GPUs. cfg: see renderLeaseDesk.
+function openDesk(cfg, onPick, onCancel = () => {}) {
+  const wasPaused = state.paused;
+  state.paused = true;
+  state.pendingEvent = { desk: true }; // blocks the clock, +1M and Space while deciding
+  updateSpeedButtons();
+  const close = () => {
+    state.pendingEvent = null;
+    state.paused = wasPaused;
+    document.getElementById('modal-desk').classList.add('hidden');
+    updateSpeedButtons();
+  };
+  const show = () => renderLeaseDesk(state, cfg, {
+    count: (n) => {
+      sfx.click();
+      cfg.count = Math.max(1, Math.min(cfg.max, n));
+      show();
+    },
+    pick: (option, refNav) => {
+      close();
+      onPick(option, refNav);
+      refreshUI();
+    },
+    cancel: () => {
+      close();
+      onCancel();
+    }
+  });
+  show();
+}
+
+function announceLease(option, count, typeId, refNav, versus) {
+  sfx.cash();
+  const diff = option.nav - refNav;
+  const effect = Math.abs(diff) >= 1e5 ? ` Forecast net worth ${fmtSignedM(diff, 1)} ${versus}.` : '';
+  showToast(`${count}× ${getPodSpec(econ, typeId).short}: ${option.name}.${effect}`, diff >= 0 ? 'good' : 'info');
+}
+
+function openRenewals(groups) {
+  const [ids, ...rest] = groups;
+  if (!ids) return;
+  const typeId = state.pods.find((p) => p.id === ids[0]).typeId;
+  sfx.alert();
+  const cfg = { podTypeId: typeId, podIds: ids, renewal: true, count: ids.length, max: ids.length };
+  openDesk(cfg, (option, refNav) => {
+    changeLease(ids.slice(0, cfg.count), option, typeId, refNav);
+    const left = ids.slice(cfg.count);
+    openRenewals(left.length ? [left, ...rest] : rest);
+  });
+}
+
+function changeLease(ids, option, typeId, refNav) {
+  const pods = state.pods.filter((p) => ids.includes(p.id));
+  const res = applyLease(state, ids, option);
+  if (!res.ok) {
+    sfx.warn();
+    showToast(res.reason, 'bad');
+    return;
+  }
+  for (const p of pods) renderer.spawnSparks(p.col, p.row, option.id === 'sell' ? '#94a3b8' : '#10b981', 12);
+  announceLease(option, ids.length, typeId, refNav, 'vs riding spot');
+}
+
+function openFleetDesk(typeId) {
+  const ids = getComparablePods(state, typeId, selectedPodId).map((p) => p.id);
+  if (!ids.length) return;
+  sfx.click();
+  const cfg = { podTypeId: typeId, podIds: ids, count: ids.length, max: ids.length };
+  openDesk(cfg, (option, refNav) => changeLease(ids.slice(0, cfg.count), option, typeId, refNav));
+}
+
+function openBuyDesk(typeId) {
+  const { max, limit } = maxAffordablePods(state, typeId);
+  if (max < 1) {
+    sfx.warn();
+    showToast('No open bay or not enough cash for that chip right now.', 'bad');
+    return;
+  }
+  sfx.click();
+  const cfg = { podTypeId: typeId, buy: true, bay: selectedEmptyBay, count: 1, max, limit };
+  openDesk(cfg, (option, refNav) => {
+    const res = deployPods(state, typeId, cfg.count, selectedEmptyBay);
+    if (!res.ok) {
+      sfx.warn();
+      showToast(res.reason, 'bad');
+      return;
+    }
+    applyLease(state, res.pods.map((p) => p.id), option);
+    for (const p of res.pods) {
+      renderer.spawnSparks(p.col, p.row, '#38bdf8', 18);
+      renderer.spawnPopup(p.col, p.row, `-${fmtM(p.capex)}`, '#f59e0b');
+    }
+    renderer.focusHall(res.pods[0].hallId);
+    selectedEmptyBay = null;
+    renderer.selectedEmptyBay = null;
+    announceLease(option, res.pods.length, typeId, refNav, 'vs not buying');
+  });
 }
 
 function showEventModal(ev) {
@@ -455,7 +525,9 @@ function runCfoAction(act) {
     sfx.click();
     switchTab(act.slice(4));
   } else if (act.startsWith('buy:')) {
-    drawerActions().onQuickDeploy(act.slice(4));
+    openBuyDesk(act.slice(4));
+  } else if (act.startsWith('lease:')) {
+    openFleetDesk(act.slice(6));
   }
 }
 
@@ -523,9 +595,10 @@ function bindChromeControls() {
 
   document.getElementById('btn-toggle-telemetry').onclick = (e) => {
     const dock = document.getElementById('telemetry-dock');
-    dock.classList.toggle('hidden');
-    e.currentTarget.textContent = dock.classList.contains('hidden') ? '▴ Charts' : '▾ Charts';
-    if (!dock.classList.contains('hidden')) renderTelemetryDock(state);
+    const showDetail = dock.dataset.view === 'cash';
+    dock.dataset.view = showDetail ? 'detail' : 'cash';
+    e.currentTarget.textContent = showDetail ? 'Forecast' : 'More charts';
+    renderTelemetryDock(state);
   };
 
   document.getElementById('btn-zoom-in').onclick = () => {
@@ -545,6 +618,10 @@ function bindChromeControls() {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (state.pendingEvent?.desk) {
+        document.getElementById('desk-cancel')?.click(); // renewals have no cancel: you must choose
+        return;
+      }
       placementPodType = null;
       renderer.placementPodType = null;
       selectedEmptyBay = null;

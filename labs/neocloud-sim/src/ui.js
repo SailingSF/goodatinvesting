@@ -1,6 +1,6 @@
 // UI rendering for MegaWatt Tycoon — CFO status bar, Deals (CoreWeave contract-backed financing),
 // Build (Infinite Hall Leasing + 1-click Quick Deploy), Debt, Market & P&L,
-// Hall Jump Bar, Live Telemetry Dock, Pod Inspector, and Wall Street Tear Sheet.
+// Live Chart Dock (GPU market / finances), Pod Inspector, and Wall Street Tear Sheet.
 
 import {
   BANKRUPT_CASH,
@@ -9,21 +9,27 @@ import {
   STRESS_SPOT_CUT,
   getCollateralTests,
   HALL_TEMPLATES,
+  HALVING_MONTH,
   RATE_FLOOR_MW_YR,
   SCENARIOS,
   computeFinalScore,
   computeSpotPrices,
   estimatePodUnitEcon,
   findFreeBaysForPod,
+  forkState,
   formatMonthDate,
   getAvailableContractDeals,
   getBorrowingHeadroom,
   getContractRate,
   getLockVsSpot,
+  getLeaseOptions,
   getLosingPods,
-  isContractEligible,
+  getNav,
+  getPodPrice,
   getPodSpec,
   getTotalDebt,
+  projectCash,
+  signContractDeal,
   spotToMwYr
 } from './sim.js';
 
@@ -41,10 +47,13 @@ export const CHIP_COLORS = {
 };
 const spotChartView = {
   unit: 'mw',
+  focus: 'b200', // chip with the soft fill: the selected pod's, else B200
+  hoverMonth: null,
   shown: new Set(['h100', 'h200', 'b200', 'b300', 'gb300', 'rubin'])
 };
 
 export function fmtM(usd, digits = 1) {
+  if (usd < 0) return `-${fmtM(-usd, digits)}`;
   if (Math.abs(usd) >= 1e9) return `$${(usd / 1e9).toFixed(2)}B`;
   if (Math.abs(usd) >= 1e6) return `$${(usd / 1e6).toFixed(digits)}M`;
   if (Math.abs(usd) >= 1e3) return `$${Math.round(usd / 1e3)}k`;
@@ -111,7 +120,6 @@ export function getFinancialStatus(state) {
   const bullets = state.debts
     .filter((d) => !d.amortizing && d.monthsLeft <= 24)
     .sort((a, b) => a.monthsLeft - b.monthsLeft);
-  const rolling = state.pods.filter((p) => p.contractId !== 'spot' && p.contractMonthsLeft > 0 && p.contractMonthsLeft <= 6);
   const losers = getLosingPods(state);
   const score = computeFinalScore(state);
 
@@ -124,7 +132,7 @@ export function getFinancialStatus(state) {
   }
   const worstLtv = getCollateralTests(state).sort((a, b) => b.ltv - a.ltv)[0] || null;
 
-  return { fcf, opex, debtSvc, runway, level, label, bullets, rolling, losers, score, stressFcf, stressRunway, worstLtv };
+  return { fcf, opex, debtSvc, runway, level, label, bullets, losers, score, stressFcf, stressRunway, worstLtv };
 }
 
 // Best cash purchase right now: shortest spot payback among pods that fit an open bay and the bank balance.
@@ -160,12 +168,9 @@ export function getNextMove(state, f = getFinancialStatus(state)) {
   if (bullet && bullet.monthsLeft <= 12 && state.cash < bullet.principal) {
     return { tone: 'bad', text: `${fmtM(bullet.principal)} bullet note due ${formatMonthDate(state.month + bullet.monthsLeft)} and you only hold ${fmtM(state.cash)}. Build cash now.`, btn: 'Open Debt', act: 'tab:capital' };
   }
-  if (f.rolling.length) {
-    return { tone: 'warn', text: `${f.rolling.length} contract${f.rolling.length > 1 ? 's' : ''} end within 6 mo. Check whether to re-lock or ride spot.`, btn: 'Spot vs Lock', act: 'tab:market' };
-  }
   const best = getBestBuy(state);
   if (best && best.econ.paybackYrs < 3 && state.cash >= best.econ.cost + 2_000_000) {
-    return { tone: 'good', text: `Best buy: ${best.spec.short} in ${best.bay.hall.name} — pays back in ${best.econ.paybackYrs.toFixed(1)} yrs at today's spot.`, btn: `Buy ${fmtM(best.econ.cost)}`, act: `buy:${best.spec.id}` };
+    return { tone: 'good', text: `Best buy: ${best.spec.short} in ${best.bay.hall.name} — pays back in ${best.econ.paybackYrs.toFixed(1)} yrs at today's spot.`, btn: 'Compare & buy', act: `buy:${best.spec.id}` };
   }
   if (!best) {
     return { tone: 'warn', text: 'No open bay with a positive payback. Lease a hall (Build) or sign a deal that brings its own space.', btn: 'Open Build', act: 'tab:build' };
@@ -193,15 +198,19 @@ export function renderCfoBar(state) {
     </span>
     <span class="cfo-item" title="Months until cash falls below ${fmtM(BANKRUPT_CASH)} (2 straight months there = Chapter 11)">Runway ${runwayTxt}</span>
     ${state.pods.length ? `<span class="cfo-item" title="Same month, but spot revenue ${Math.round(STRESS_SPOT_CUT * 100)}% lower: roughly the Polymarket median → p25 gap">If spot −${Math.round(STRESS_SPOT_CUT * 100)}%: <b class="${f.stressFcf >= 0 ? 'good' : 'bad'}">${fmtSignedM(f.stressFcf, 1)}/mo</b>${Number.isFinite(f.stressRunway) ? ` <b class="bad">(${Math.floor(f.stressRunway)} mo)</b>` : ''}</span>` : ''}
-    <span class="cfo-move ${move.tone}"><b>NEXT MOVE</b> ${move.text}${move.btn ? ` <button class="cfo-act" data-cfo="${move.act}">${move.btn} →</button>` : ''}</span>
-    <span class="cfo-score" title="Your score: equity value at Dec 2032 ÷ starting equity">
+    <span class="cfo-move ${move.tone}"><b>NEXT MOVE</b> <span class="cfo-txt" title="${move.text}">${move.text}</span>${move.btn ? ` <button class="cfo-act" data-cfo="${move.act}">${move.btn} →</button>` : ''}</span>
+    <span class="cfo-score" title="Your score: net asset value ÷ starting equity. NAV = cash + aging hardware at resale value (about half of cost when new) − debt, so it dips right after you buy or borrow">
       NAV <b>${fmtM(f.score.finalVal)}</b> · <b class="${f.score.moic >= 1 ? 'good' : 'bad'}">${f.score.moic.toFixed(2)}× MOIC</b>
     </span>`;
 }
 
 export function renderTelemetryDock(state) {
   const dock = document.getElementById('telemetry-dock');
-  if (!dock || dock.classList.contains('hidden')) return;
+  if (!dock) return;
+  if (dock.dataset.view === 'cash') {
+    renderCashPanel(state);
+    return;
+  }
 
   const pnl = state.lastPnL;
   const hist = state.history;
@@ -384,16 +393,23 @@ export function renderTicker(state) {
 
 export function renderDrawer(state, activeTab, placementPodType, selectedEmptyBay, actions) {
   const body = document.getElementById('drawer-body');
+  // The drawer is rebuilt every month: keep open sections and scroll position unless the tab changed
+  const sameTab = body.dataset.tab === activeTab;
+  const open = sameTab ? [...body.querySelectorAll('details')].map((d) => d.open) : [];
+  const scroll = sameTab ? body.scrollTop : 0;
+  body.dataset.tab = activeTab;
   if (activeTab === 'deals') renderDealsTab(state, body, actions);
   else if (activeTab === 'build') renderBuildTab(state, body, placementPodType, selectedEmptyBay, actions);
   else if (activeTab === 'capital') renderCapitalTab(state, body, actions);
   else if (activeTab === 'market') renderMarketTab(state, body);
+  body.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  body.scrollTop = scroll;
 }
 
 // TAB 1: COREWEAVE CONTRACT-BACKED FINANCING DEALS!
 function renderDealsTab(state, body, actions) {
   const deals = getAvailableContractDeals(state);
-  const slCount = state.secondLifePodsCount;
+  const slCount = state.pods.filter((p) => p.isSecondLife).length;
 
   const dealCards = deals
     .map((d) => {
@@ -417,7 +433,7 @@ function renderDealsTab(state, body, actions) {
         </button>`;
       }
 
-      return `<div class="deal-card">
+      return `<div class="deal-card" data-preview-deal="${d.id}">
         <div class="deal-head">
           <div>
             <div class="deal-title">${d.customer}</div>
@@ -442,19 +458,44 @@ function renderDealsTab(state, body, actions) {
     })
     .join('');
 
+  const spotTypes = [...new Set(state.pods.filter((p) => p.contractId === 'spot').map((p) => p.typeId))];
+  const fleetRows = spotTypes.map((id) => {
+    const pods = state.pods.filter((p) => p.typeId === id && p.contractId === 'spot');
+    const net = pods.reduce((a, p) => a + p.lastNetCashMo, 0);
+    return `<div class="fleet-row">
+      <img src="./assets/pods/${id}.png" alt="" />
+      <span><strong>${pods.length}× ${pods[0].short}</strong><small class="${net >= 0 ? 'good' : 'bad'}">${fmtSignedM(net, 1)}/mo last month</small></span>
+      <button class="act-btn primary" data-cfo="lease:${id}">Compare →</button>
+    </div>`;
+  }).join('');
+
   body.innerHTML = `
+    ${fleetRows ? `<div class="sec-title"><span>Your GPUs on Spot</span><span>Lock in or keep riding</span></div><div class="card-box">${fleetRows}</div>` : ''}
     <div class="card-box" style="border-color:rgba(56,189,248,0.45)">
       <h4>The CoreWeave Playbook (Contract-Backed Debt)</h4>
       <p>Sign a multi-year customer contract to borrow <strong>80–85% of the GPU CapEx</strong> upfront! Contract cash flows service the loan; once the contract ends, <strong>you keep the GPUs</strong> and sell them on the depreciated spot market (<strong>Second Life</strong>).${slCount > 0 ? `<br><span style="color:#d8b4fe;font-weight:700">Currently ${slCount} pod(s) operating in Second Life!</span>` : ''}</p>
     </div>
 
     <div class="sec-title"><span>Turnkey Contract + Debt Deals</span><span>*After debt service</span></div>
-    <p style="font-size:0.68rem;color:var(--muted);margin:-2px 0 8px;line-height:1.35;">Lock rates are priced off the Polymarket forward curve — every month you wait, a new contract prices in more of the 2028+ decline (floor: the $${RATE_FLOOR_MW_YR}M TPU v7 line).</p>
+    <p style="font-size:0.68rem;color:var(--muted);margin:-2px 0 8px;line-height:1.35;">Lock rates are priced off the market's forward curve — every month you wait, a new contract prices in more of the 2028+ decline (floor: the $${RATE_FLOOR_MW_YR}M TPU v7 line).</p>
     ${dealCards}
   `;
 
   body.querySelectorAll('[data-sign-deal]').forEach((btn) => {
     btn.onclick = () => actions.onSignDeal(btn.dataset.signDeal);
+  });
+  // Hovering (or tabbing to) a deal ghosts its effect onto the forecast charts
+  body.querySelectorAll('[data-preview-deal]').forEach((card) => {
+    const show = () => {
+      const fork = forkState(state);
+      const res = signContractDeal(fork, card.dataset.previewDeal);
+      if (res.ok) renderCashPanel(state, { rows: projectCash(fork), nav: getNav(fork), label: `with ${res.deal.podCount}× ${res.deal.spec.short} deal` });
+    };
+    const hide = () => renderCashPanel(state);
+    card.onpointerenter = show;
+    card.onpointerleave = hide;
+    card.addEventListener('focusin', show);
+    card.addEventListener('focusout', hide);
   });
   body.querySelectorAll('[data-lease-for-deal]').forEach((btn) => {
     btn.onclick = () => actions.onLeaseHall(btn.dataset.leaseForDeal);
@@ -482,7 +523,7 @@ function renderBuildTab(state, body, placementPodType, selectedEmptyBay, actions
 
   const targetBayBanner = selectedEmptyBay
     ? `<div class="card-box" style="border-color:var(--accent);padding:8px 10px;display:flex;justify-content:space-between;align-items:center;">
-        <span style="font-size:0.74rem;color:#bae6fd"><strong>Target Bay Locked!</strong> Quick Deploy will place directly into your selected empty bay.</span>
+        <span style="font-size:0.74rem;color:#bae6fd"><strong>Target Bay Locked!</strong> The first pod you buy goes into this bay.</span>
         <button class="mini-btn" id="btn-clear-bay">Clear</button>
       </div>`
     : '';
@@ -528,7 +569,7 @@ function renderBuildTab(state, body, placementPodType, selectedEmptyBay, actions
           ${locked
             ? `<div class="pod-tagline" style="color:var(--purple)">Launches ${formatMonthDate(state.scenario.rubinMonth)}</div>`
             : `<div class="pod-actions">
-                <button class="act-btn good" data-quick-pod="${p.id}" ${!canCash || !bay ? 'disabled' : ''}>⚡ Buy ${fmtM(econ.cost)}</button>
+                <button class="act-btn good" data-quick-pod="${p.id}" ${!canCash || !bay ? 'disabled' : ''}>Compare &amp; buy ${fmtM(econ.cost)} →</button>
               </div>`}
         </div>
       </div>`;
@@ -710,18 +751,16 @@ function renderMarketTab(state, body) {
     .join('');
 
   body.innerHTML = `
-    <div class="sec-title"><span>Spot Rates — Every Chip</span><span>Solid = realized · dashed = Polymarket median</span></div>
-    <div class="spot-toolbar">
-      <div class="seg">
-        <button class="seg-btn ${spotChartView.unit === 'mw' ? 'active' : ''}" data-spot-unit="mw">$M / MW-yr</button>
-        <button class="seg-btn ${spotChartView.unit === 'hr' ? 'active' : ''}" data-spot-unit="hr">$ / GPU-hr</button>
+    <div id="market-panel" class="market-panel">
+      <div class="market-head">
+        <strong id="market-readout" class="market-readout"></strong>
+        <div class="seg">
+          <button class="seg-btn" data-spot-unit="mw">$M / MW-yr</button>
+          <button class="seg-btn" data-spot-unit="hr">$ / GPU-hr</button>
+        </div>
       </div>
-    </div>
-    <canvas id="chart-spot" class="mini-chart spot-chart"></canvas>
-    <div class="chip-toggles">
-      ${state.econ.pods
-        .map((p) => `<button class="chip-toggle ${spotChartView.shown.has(p.id) ? 'on' : ''}" data-spot-chip="${p.id}" style="--c:${CHIP_COLORS[p.id]}">${p.short}</button>`)
-        .join('')}
+      <div id="market-legend" class="chip-toggles"></div>
+      <canvas id="chart-spot" class="spot-chart"></canvas>
     </div>
 
     <div class="sec-title"><span>Sell Spot or Lock a Contract?</span><span>$M / MW-yr</span></div>
@@ -730,7 +769,7 @@ function renderMarketTab(state, body) {
         <tr><th>Chip</th><th>Spot/hr</th><th>Now</th><th>Fwd avg*</th><th>Best lock</th><th>Call</th></tr>
         ${callRows}
       </table>
-      <p style="font-size:0.64rem;color:var(--muted);margin-top:6px;line-height:1.35;">*Polymarket-median spot averaged over the best lock's term (24 mo if none). LOCK = the contract beats expected spot <em>and</em> removes the p25 tail; SPOT = median spot pays more, if you can stomach the downside. Contracts also run 90%+ utilization and unlock cheap SPV debt.</p>
+      <p style="font-size:0.64rem;color:var(--muted);margin-top:6px;line-height:1.35;">*Market-forecast spot averaged over the best lock's term (24 mo if none). LOCK = the contract beats expected spot <em>and</em> removes the downside tail; SPOT = forecast spot pays more, if you can stomach the downside. Contracts also run 90%+ utilization and unlock cheap SPV debt.</p>
     </div>
 
     <details class="more"><summary>Second-life check, 6.7× spread &amp; monthly P&amp;L</summary>
@@ -783,25 +822,77 @@ function renderMarketTab(state, body) {
     </div>
     </details>
   `;
+  renderMarketPanel(state);
+}
 
+// Spot chart in the Market tab. Controls are bound once per drawer rebuild.
+function renderMarketPanel(state) {
+  const panel = document.getElementById('market-panel');
+  if (!panel) return;
   const canvas = document.getElementById('chart-spot');
-  drawSpotChart(canvas, state);
-  body.querySelectorAll('[data-spot-unit]').forEach((btn) => {
-    btn.onclick = () => {
-      spotChartView.unit = btn.dataset.spotUnit;
-      body.querySelectorAll('[data-spot-unit]').forEach((b) => b.classList.toggle('active', b === btn));
-      drawSpotChart(canvas, state);
-    };
-  });
-  body.querySelectorAll('[data-spot-chip]').forEach((btn) => {
-    btn.onclick = () => {
+  const view = spotChartView;
+  view.state = state;
+  if (!panel.dataset.bound) {
+    panel.dataset.bound = '1';
+    document.getElementById('market-legend').innerHTML = state.econ.pods
+      .map((p) => `<button class="chip-toggle" data-spot-chip="${p.id}" style="--c:${CHIP_COLORS[p.id]}">${p.short} <span></span></button>`)
+      .join('');
+    panel.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
       const id = btn.dataset.spotChip;
-      if (spotChartView.shown.has(id)) spotChartView.shown.delete(id);
-      else spotChartView.shown.add(id);
-      btn.classList.toggle('on', spotChartView.shown.has(id));
-      drawSpotChart(canvas, state);
-    };
+      if (btn.dataset.spotUnit) view.unit = btn.dataset.spotUnit;
+      else if (view.shown.has(id)) view.shown.delete(id);
+      else view.shown.add(id);
+      renderMarketPanel(view.state);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const { l, r } = spotChartPad();
+      const x = (e.offsetX - l) / (canvas.clientWidth - l - r);
+      view.hoverMonth = x < 0 || x > 1 ? null : Math.round(x * CAMPAIGN_MONTHS);
+      renderMarketPanel(view.state);
+    });
+    canvas.addEventListener('pointerleave', () => {
+      view.hoverMonth = null;
+      renderMarketPanel(view.state);
+    });
+  }
+
+  const month = view.hoverMonth ?? state.month;
+  const isForecast = month > state.month;
+  const prices = isForecast ? computeSpotPrices(state, month, { forward: true }) : state.spotHistory[month];
+  const prev = view.hoverMonth === null && month > 0 ? state.spotHistory[month - 1] : null;
+  const hits = state.eventLog.filter((e) => e.crisis && e.month === month).map((e) => ` · ⚠ ${e.title}`).join('');
+  document.getElementById('market-readout').textContent =
+    `${formatMonthDate(month)} · ${isForecast ? 'market forecast' : 'actual'}${view.hoverMonth === null ? '' : hits}`;
+
+  panel.querySelectorAll('[data-spot-unit]').forEach((b) => b.classList.toggle('active', b.dataset.spotUnit === view.unit));
+  panel.querySelectorAll('[data-spot-chip]').forEach((btn) => {
+    const id = btn.dataset.spotChip;
+    const on = view.shown.has(id);
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on);
+    let txt = '';
+    let cls = '';
+    if (on && id === 'rubin' && month < state.scenario.rubinMonth) txt = formatMonthDate(state.scenario.rubinMonth);
+    else if (on) {
+      const v = prices[id];
+      txt = view.unit === 'mw' ? `$${spotToMwYr(state, getPodSpec(state.econ, id), v).toFixed(1)}M` : `$${v.toFixed(2)}`;
+      const hadPrice = prev && (id !== 'rubin' || month > state.scenario.rubinMonth);
+      const pct = hadPrice ? Math.round((v / prev[id] - 1) * 100) : 0;
+      if (pct) {
+        txt += ` ${pct > 0 ? '▲' : '▼'}${Math.abs(pct)}%`;
+        cls = pct > 0 ? 'up' : 'down';
+      }
+    }
+    btn.lastElementChild.textContent = txt;
+    btn.lastElementChild.className = cls;
   });
+  drawSpotChart(canvas, state);
+}
+
+function spotChartPad() {
+  return { l: 38, r: spotChartView.unit === 'mw' ? 78 : 12, t: 16, b: 18 };
 }
 
 function drawSpotChart(canvas, state) {
@@ -809,14 +900,14 @@ function drawSpotChart(canvas, state) {
   const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  if (rect.width < 10) return;
+  if (rect.width < 10 || rect.height < 10) return;
   canvas.width = Math.round(rect.width * dpr);
   canvas.height = Math.round(rect.height * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const w = rect.width;
   const h = rect.height;
   const mw = spotChartView.unit === 'mw';
-  const pad = { l: 34, r: mw ? 66 : 10, t: 18, b: 20 };
+  const pad = spotChartPad();
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -827,7 +918,7 @@ function drawSpotChart(canvas, state) {
   // Forward (expected) path from now to the end of the campaign
   const fwd = {};
   for (let m = state.month; m <= CAMPAIGN_MONTHS; m += 1) {
-    const sp = computeSpotPrices(state, m, { expected: true });
+    const sp = computeSpotPrices(state, m, { forward: true });
     for (const spec of specs) (fwd[spec.id] ||= []).push([m, toY(spec, sp[spec.id])]);
   }
   const past = {};
@@ -835,6 +926,8 @@ function drawSpotChart(canvas, state) {
     for (const spec of specs) if (row.month >= launch(spec)) (past[spec.id] ||= []).push([row.month, toY(spec, row[spec.id])]);
   }
   for (const spec of specs) fwd[spec.id] = (fwd[spec.id] || []).filter(([m]) => m >= launch(spec));
+  // Start the forecast at today's actual price so the two lines join up
+  for (const spec of specs) if (past[spec.id]) fwd[spec.id][0] = past[spec.id][past[spec.id].length - 1];
 
   const locks = mw && !state.twitterMathActive
     ? [
@@ -854,7 +947,7 @@ function drawSpotChart(canvas, state) {
   const yOf = (v) => pad.t + ph - (Math.min(maxY, Math.max(0, v)) / maxY) * ph;
 
   ctx.clearRect(0, 0, w, h);
-  ctx.font = '600 9px "Space Grotesk", monospace';
+  ctx.font = '600 10px "Space Grotesk", monospace';
   ctx.lineWidth = 1;
   const step = maxY / 4;
   for (let v = 0; v <= maxY + 0.001; v += step) {
@@ -868,10 +961,11 @@ function drawSpotChart(canvas, state) {
     ctx.fillText(mw ? `$${v.toFixed(0)}M` : `$${v.toFixed(v < 10 ? 1 : 0)}`, pad.l - 4, yOf(v) + 3);
   }
   ctx.textAlign = 'center';
-  for (let m = 1; m <= CAMPAIGN_MONTHS; m += 12) ctx.fillText(`’${27 + Math.floor(m / 12)}`, xOf(m), h - 6);
+  for (let m = 1; m <= CAMPAIGN_MONTHS; m += 12) ctx.fillText(`’${27 + Math.floor(m / 12)}`, xOf(m), h - 5);
 
   // Halving + Rubin launch markers
-  for (const [m, txt, dy] of [[16, '₿ halving', -8], [state.scenario.rubinMonth, 'Rubin', 0]]) {
+  const markers = [[HALVING_MONTH, '₿ halving'], [state.scenario.rubinMonth, 'Rubin']].sort((a, b) => a[0] - b[0]);
+  markers.forEach(([m, txt], i) => {
     ctx.strokeStyle = 'rgba(250,204,21,0.25)';
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
@@ -880,12 +974,27 @@ function drawSpotChart(canvas, state) {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = 'rgba(250,204,21,0.6)';
-    ctx.fillText(txt, xOf(m) + (dy ? -14 : 12), pad.t - 6);
+    ctx.textAlign = i ? 'left' : 'right'; // earlier label reads leftward, later one rightward: never collide
+    ctx.fillText(txt, xOf(m) + (i ? 2 : -2), pad.t - 5);
+  });
+
+  // Crises that hit you
+  ctx.textAlign = 'center';
+  for (const e of state.eventLog) {
+    if (!e.crisis) continue;
+    ctx.strokeStyle = 'rgba(239,68,68,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(xOf(e.month), pad.t);
+    ctx.lineTo(xOf(e.month), pad.t + ph);
+    ctx.stroke();
+    ctx.fillStyle = '#f87171';
+    ctx.fillText('⚠', xOf(e.month), pad.t + ph - 3);
   }
 
   // Contract lock lines (what you could sign *today*)
   ctx.textAlign = 'left';
-  for (const l of locks) {
+  let labelY = -Infinity;
+  for (const l of locks.sort((a, b) => b.val - a.val)) {
     ctx.save();
     ctx.strokeStyle = l.color;
     ctx.globalAlpha = 0.7;
@@ -896,7 +1005,8 @@ function drawSpotChart(canvas, state) {
     ctx.stroke();
     ctx.restore();
     ctx.fillStyle = l.color;
-    ctx.fillText(`${l.label} $${l.val.toFixed(1)}`, pad.l + pw + 3, yOf(l.val) + 3);
+    labelY = Math.max(yOf(l.val) + 3, labelY + 11);
+    ctx.fillText(`${l.label} $${l.val.toFixed(1)}`, pad.l + pw + 4, labelY);
   }
 
   const path = (pts, color, dash, width) => {
@@ -912,14 +1022,30 @@ function drawSpotChart(canvas, state) {
   };
   for (const spec of specs) {
     const c = CHIP_COLORS[spec.id];
+    if (spec.id === spotChartView.focus && past[spec.id]?.length > 1) {
+      const pts = past[spec.id];
+      const g = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      g.addColorStop(0, `${c}55`);
+      g.addColorStop(1, `${c}00`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(xOf(pts[0][0]), yOf(0));
+      for (const [m, v] of pts) ctx.lineTo(xOf(m), yOf(v));
+      ctx.lineTo(xOf(pts[pts.length - 1][0]), yOf(0));
+      ctx.fill();
+    }
     path(fwd[spec.id], c, [3, 3], 1.3);
     path(past[spec.id], c, [], 2.2);
     const last = (past[spec.id] || []).slice(-1)[0];
     if (last) {
+      ctx.save();
       ctx.fillStyle = c;
+      ctx.shadowColor = c;
+      ctx.shadowBlur = 10;
       ctx.beginPath();
-      ctx.arc(xOf(last[0]), yOf(last[1]), 3, 0, Math.PI * 2);
+      ctx.arc(xOf(last[0]), yOf(last[1]), 3.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -929,10 +1055,336 @@ function drawSpotChart(canvas, state) {
   ctx.moveTo(xOf(state.month), pad.t);
   ctx.lineTo(xOf(state.month), pad.t + ph);
   ctx.stroke();
+
+  // Hover crosshair (date and prices read out in the header and legend)
+  const hm = spotChartView.hoverMonth;
+  if (hm === null) return;
+  ctx.strokeStyle = 'rgba(250,204,21,0.8)';
+  ctx.beginPath();
+  ctx.moveTo(xOf(hm), pad.t);
+  ctx.lineTo(xOf(hm), pad.t + ph);
+  ctx.stroke();
+  for (const spec of specs) {
+    const pt = [...(past[spec.id] || []), ...fwd[spec.id]].find(([m]) => m === hm);
+    if (!pt) continue;
+    ctx.fillStyle = CHIP_COLORS[spec.id];
+    ctx.beginPath();
+    ctx.arc(xOf(hm), yOf(pt[1]), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Pods of one type whose lease you can change today (the inspected one first).
+export function getComparablePods(state, typeId, firstId = null) {
+  return state.pods
+    .filter((p) => p.typeId === typeId && (p.contractId === 'spot' || p.contractId === 'bridge'))
+    .sort((a, b) => (b.id === firstId) - (a.id === firstId));
+}
+
+// ---- FORECAST DOCK: monthly income vs bills, and the net worth it adds up to ----
+const cashView = { hoverMonth: null, last: null, state: null, preview: null };
+
+function fitCanvas(canvas) {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = '600 10px "Space Grotesk", monospace';
+  return { ctx, w, h };
+}
+
+const CASH_PAD = { l: 44, r: 10, t: 8, b: 16 };
+
+export function renderCashPanel(state, preview = null) {
+  const flow = document.getElementById('chart-flow');
+  const navCanvas = document.getElementById('chart-nav');
+  const v = cashView;
+  if (!flow.dataset.bound) {
+    flow.dataset.bound = '1';
+    for (const c of [flow, navCanvas]) {
+      c.addEventListener('pointermove', (e) => {
+        const x = (e.offsetX - CASH_PAD.l) / (c.clientWidth - CASH_PAD.l - CASH_PAD.r);
+        v.hoverMonth = x < 0 || x > 1 ? null : Math.max(1, Math.ceil(x * CAMPAIGN_MONTHS));
+        renderCashPanel(v.state, v.preview);
+      });
+      c.addEventListener('pointerleave', () => {
+        v.hoverMonth = null;
+        renderCashPanel(v.state, v.preview);
+      });
+    }
+  }
+  if (v.state !== state) v.last = null; // new game
+  v.state = state;
+  v.preview = preview;
+  if (flow.clientWidth < 10) return;
+
+  const past = state.history.map((p) => ({
+    month: p.month,
+    locked: p.revenue - p.spotRevenue,
+    spot: p.spotRevenue,
+    bills: p.totalCashCosts + p.principal,
+    nav: p.nav
+  }));
+  const toBars = (rows) => rows.map((r) => ({ ...r, bills: r.costs + r.debt }));
+  const future = toBars(projectCash(state));
+  const shown = preview ? toBars(preview.rows) : future;
+  const navNow = getNav(state);
+  const endNav = future.length ? future.at(-1).nav : navNow;
+
+  // Headline: where you're heading, and what the last month or decision did to it
+  const navEl = document.getElementById('nav-readout');
+  const key = `${state.month}|${Math.round(endNav)}`;
+  if (!v.last) v.last = { key, end: endNav, delta: 0 };
+  else if (v.last.key !== key) v.last = { key, end: endNav, delta: endNav - v.last.end };
+  const delta = preview ? preview.rows.at(-1).nav - endNav : v.last.delta;
+  const headNav = preview ? preview.rows.at(-1).nav : endNav;
+  navEl.innerHTML = `${fmtM(headNav)} by Dec 2032 · ${(headNav / state.startEquity).toFixed(1)}×${Math.abs(delta) >= 1e5
+    ? ` <b class="${delta > 0 ? 'good' : 'bad'}">${delta > 0 ? '▲' : '▼'} ${fmtM(Math.abs(delta))}</b>` : ''}${preview ? ` <small>${preview.label}</small>` : ''}`;
+
+  const all = [...past, ...shown];
+  const hm = v.hoverMonth ?? Math.min(CAMPAIGN_MONTHS, state.month + (preview ? 1 : 0));
+  const row = all.find((r) => r.month === hm);
+  document.getElementById('flow-readout').innerHTML = row
+    ? `${formatMonthDate(hm)}${hm > state.month ? ' forecast' : ''}: <b style="color:#34d399">${fmtM(row.locked)}</b> contracts + <b style="color:#fbbf24">${fmtM(row.spot)}</b> spot − <b style="color:#f87171">${fmtM(row.bills)}</b> bills = <b class="${row.locked + row.spot >= row.bills ? 'good' : 'bad'}">${fmtSignedM(row.locked + row.spot - row.bills, 1)}</b>${row.ending ? ` · ${row.ending} contract${row.ending > 1 ? 's' : ''} end` : ''}`
+    : 'Hover a deal to preview it here';
+
+  drawCashFlow(flow, state, all);
+  drawNavPath(navCanvas, state, past, future, preview, navNow);
+}
+
+function drawTimeAxis(ctx, w, h, state, xOf) {
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  const every = w < 260 ? 24 : 12;
+  for (let m = 1; m <= CAMPAIGN_MONTHS; m += every) ctx.fillText(`’${27 + Math.floor(m / 12)}`, xOf(m + 5.5), h - 4);
+  const lines = [[state.month, 'rgba(255,255,255,0.7)']];
+  if (cashView.hoverMonth !== null) lines.push([cashView.hoverMonth - 0.5, 'rgba(250,204,21,0.8)']);
+  for (const [m, color] of lines) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(xOf(m), CASH_PAD.t);
+    ctx.lineTo(xOf(m), h - CASH_PAD.b);
+    ctx.stroke();
+  }
+}
+
+function drawYAxis(ctx, w, min, max, yOf) {
+  ctx.textAlign = 'right';
+  ctx.lineWidth = 1;
+  for (const f of [0, 0.5, 1]) {
+    const val = min + (max - min) * f;
+    ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+    ctx.beginPath();
+    ctx.moveTo(CASH_PAD.l, yOf(val));
+    ctx.lineTo(w - CASH_PAD.r, yOf(val));
+    ctx.stroke();
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(fmtM(val, Math.abs(val) < 1e7 ? 1 : 0), CASH_PAD.l - 5, yOf(val) + 3);
+  }
+}
+
+function drawCashFlow(canvas, state, rows) {
+  const { ctx, w, h } = fitCanvas(canvas);
+  const pw = w - CASH_PAD.l - CASH_PAD.r;
+  const ph = h - CASH_PAD.t - CASH_PAD.b;
+  // Scale to income; a one-off debt maturity may run off the top (hover shows its size)
+  const maxRev = Math.max(...rows.map((r) => r.locked + r.spot), 0);
+  const maxY = (maxRev > 1e5 ? maxRev : Math.max(1e6, ...rows.map((r) => r.bills))) * 1.15;
+  const xOf = (m) => CASH_PAD.l + (m / CAMPAIGN_MONTHS) * pw;
+  const yOf = (v) => CASH_PAD.t + ph - (Math.min(maxY, Math.max(0, v)) / maxY) * ph;
+  drawYAxis(ctx, w, 0, maxY, yOf);
+  const bw = Math.max(1, pw / CAMPAIGN_MONTHS - 1);
+  for (const r of rows) {
+    const x = xOf(r.month - 1) + 0.5;
+    const soft = r.month > state.month;
+    ctx.globalAlpha = soft ? 0.62 : 1;
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(x, yOf(r.locked), bw, yOf(0) - yOf(r.locked));
+    ctx.globalAlpha = soft ? 0.38 : 0.9;
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(x, yOf(r.locked + r.spot), bw, yOf(r.locked) - yOf(r.locked + r.spot));
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#f87171';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const r of rows) {
+    ctx.lineTo(xOf(r.month - 1), yOf(r.bills));
+    ctx.lineTo(xOf(r.month), yOf(r.bills));
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  // Contract cliffs ahead
+  ctx.fillStyle = '#d8b4fe';
+  ctx.textAlign = 'center';
+  for (const r of rows) if (r.ending) ctx.fillText('▼', xOf(r.month), CASH_PAD.t + 8);
+  drawTimeAxis(ctx, w, h, state, xOf);
+}
+
+// Shared line plot for the dock and the decision desk
+function plotLine(ctx, pts, color, width = 2, dash = []) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = 'round';
+  ctx.setLineDash(dash);
+  ctx.beginPath();
+  for (const [x, y] of pts) ctx.lineTo(x, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawNavPath(canvas, state, past, future, preview, navNow) {
+  const { ctx, w, h } = fitCanvas(canvas);
+  const pw = w - CASH_PAD.l - CASH_PAD.r;
+  const ph = h - CASH_PAD.t - CASH_PAD.b;
+  const hist = [[0, state.startEquity], ...past.map((r) => [r.month, r.nav])];
+  hist[hist.length - 1] = [state.month, navNow]; // include what you did since the month closed
+  const now = [state.month, navNow];
+  const fut = [now, ...future.map((r) => [r.month, r.nav])];
+  const ghost = preview ? [[state.month, preview.nav], ...preview.rows.map((r) => [r.month, r.nav])] : [];
+  const stress = [now, ...projectCash(state, { spotMult: 1 - STRESS_SPOT_CUT }).map((r) => [r.month, r.nav])];
+  const vals = [...hist, ...fut, ...ghost, ...stress].map((p) => p[1]);
+  const max = Math.max(...vals) * 1.08;
+  const min = Math.min(0, ...vals);
+  const xOf = (m) => CASH_PAD.l + (m / CAMPAIGN_MONTHS) * pw;
+  const yOf = (v) => CASH_PAD.t + ph - ((v - min) / (max - min)) * ph;
+  const px = (pts) => pts.map(([m, v]) => [xOf(m), yOf(v)]);
+  drawYAxis(ctx, w, min, max, yOf);
+
+  ctx.fillStyle = 'rgba(56,189,248,0.13)'; // forecast down to "spot falls 40%"
+  ctx.beginPath();
+  for (const [x, y] of [...px(fut), ...px(stress).reverse()]) ctx.lineTo(x, y);
+  ctx.fill();
+  plotLine(ctx, [[CASH_PAD.l, yOf(state.startEquity)], [w - CASH_PAD.r, yOf(state.startEquity)]], 'rgba(250,204,21,0.45)', 1, [2, 4]);
+  plotLine(ctx, px(fut), '#38bdf8', 1.8, [4, 3]);
+  plotLine(ctx, px(hist), '#38bdf8', 2.4);
+  if (preview) plotLine(ctx, px(ghost), '#34d399', 2.4, [4, 3]);
+  drawTimeAxis(ctx, w, h, state, xOf);
+}
+
+// ---- DECISION DESK: time stops, every option on one screen ----
+export const LEASE_COLORS = { spot: '#f59e0b', extend: '#2dd4bf', take_or_pay: '#10b981', bank_cage: '#38bdf8', bridge: '#ec4899', sell: '#94a3b8' };
+const LEASE_NOTES = {
+  spot: 'Highest upside and the full downside. You can lock in later at that month’s rate.',
+  extend: 'Your current tenant stays one more year, a bit below forecast spot. Then you choose again.',
+  take_or_pay: 'Rent is fixed. Boring and hard to kill.',
+  bank_cage: 'Rent is fixed with a bank that needs big-memory servers.',
+  bridge: 'Top rate for a year, but the lab can walk away when its own chips arrive.',
+  sell: 'Take the cash and free the bays. You give up all future rent.'
+};
+
+// cfg: { podTypeId, podIds?, renewal?, buy?, bay?, count, max }
+export function renderLeaseDesk(state, cfg, on) {
+  const modal = document.getElementById('modal-desk');
+  const box = document.getElementById('desk-content');
+  const spec = getPodSpec(state.econ, cfg.podTypeId);
+  const req = cfg.buy ? { ...cfg, buy: cfg.count } : { ...cfg, podIds: cfg.podIds.slice(0, cfg.count) };
+  const options = getLeaseOptions(state, req);
+  const baseRows = projectCash(state);
+  const doNothing = baseRows.length ? baseRows.at(-1).nav : getNav(state);
+  const refNav = cfg.buy ? doNothing : options.find((o) => o.id === 'spot').nav;
+  const loans = cfg.buy ? 0 : state.debts.filter((d) => d.backedPodIds?.some((id) => req.podIds.includes(id))).reduce((a, d) => a + d.principal, 0);
+  const cost = getPodPrice(state, spec) * cfg.count;
+  const title = cfg.buy
+    ? `Buy ${cfg.count}× ${spec.short} for ${fmtM(cost)}: who rents them?`
+    : cfg.renewal
+      ? `Contract over: what next for ${cfg.count}× ${spec.short}?`
+      : `Spot or contract for ${cfg.count}× ${spec.short}?`;
+
+  const cell = (label, value, cls = '') => `<span class="lo-row"><small>${label}</small><b class="${cls}">${value}</b></span>`;
+  const cards = options.map((o) => {
+    const diff = o.nav - refNav;
+    const isRef = !cfg.buy && o.id === 'spot';
+    return `<button class="lease-opt" data-opt="${o.id}" style="--c:${LEASE_COLORS[o.id]}">
+      <span class="lo-badges">${o.best ? '<i class="lo-best">HIGHEST FORECAST</i>' : ''}${o.safest ? '<i class="lo-safe">SAFEST</i>' : ''}</span>
+      <strong>${o.name}</strong>
+      ${cell('Rent', o.id === 'sell' ? '—' : o.rate ? `$${o.rate.toFixed(1)}M/MW-yr` : `$${spotToMwYr(state, spec, state.spotPrices[spec.id]).toFixed(1)}M now, floats`)}
+      ${cell('Locked for', o.term ? `${o.term} months` : 'Not locked')}
+      ${o.id === 'sell' ? cell('Cash today', fmtSignedM(o.proceeds, 1), 'good') : cell('Profit, next 12 mo', `${fmtSignedM(o.netMo, 1)}/mo`, o.netMo >= 0 ? 'good' : 'bad')}
+      ${cell('Net worth 2032', fmtM(o.nav), 'big')}
+      ${cell(cfg.buy ? 'vs not buying' : 'vs riding spot', isRef ? '—' : fmtSignedM(diff, 1), isRef ? '' : diff >= 0 ? 'good' : 'bad')}
+      ${cell(`If spot drops ${Math.round(STRESS_SPOT_CUT * 100)}%`, fmtM(o.navStress))}
+      ${cell('Lowest cash then', fmtM(o.lowCashStress), o.lowCashStress < 0 ? 'bad' : '')}
+      <span class="lo-note">${LEASE_NOTES[o.id]}</span>
+    </button>`;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="desk-head">
+      <img src="./assets/pods/${spec.id}.png" alt="" />
+      <div>
+        <div class="event-speaker">${cfg.renewal ? 'Renewal desk · time is paused' : 'Leasing desk · time is paused'}</div>
+        <h2 id="desk-title">${title}</h2>
+      </div>
+      ${!cfg.buy && cfg.max > 1 ? `<div class="desk-qty"><button class="mini-btn" data-qty="-1" aria-label="Fewer" ${cfg.count <= 1 ? 'disabled' : ''}>−</button><b>${cfg.count} of ${cfg.max}</b><button class="mini-btn" data-qty="1" aria-label="More" ${cfg.count >= cfg.max ? 'disabled' : ''}>+</button></div>` : ''}
+      ${cfg.renewal ? '' : '<button class="mini-btn" id="desk-cancel">✕ Cancel</button>'}
+    </div>
+    ${cfg.buy ? `<div class="desk-buy">
+      <span>How many?</span>
+      <div class="desk-qty"><button class="mini-btn" data-qty="-1" aria-label="Fewer" ${cfg.count <= 1 ? 'disabled' : ''}>−</button><b>${cfg.count}</b><button class="mini-btn" data-qty="1" aria-label="More" ${cfg.count >= cfg.max ? 'disabled' : ''}>+</button></div>
+      ${[1, 2, 4, 8].filter((n) => n < cfg.max).map((n) => `<button class="act-btn ${n === cfg.count ? 'active' : ''}" data-set-qty="${n}">${n}</button>`).join('')}
+      <button class="act-btn ${cfg.count === cfg.max ? 'active' : ''}" data-set-qty="${cfg.max}">Max (${cfg.max})</button>
+      <small>${fmtM(cost)} total · leaves <b>${fmtM(state.cash - cost)}</b> cash · max set by ${cfg.limit === 'bays' ? 'open bays: lease a hall in Build for more' : 'your cash'}</small>
+    </div>` : ''}
+    <canvas id="desk-chart" class="desk-chart"></canvas>
+    <div class="lease-grid-opts">${cards}</div>
+    <p class="desk-foot">Lines show your whole company’s net worth (cash + resale value − debt) to Dec 2032 for each choice; anything not locked follows the market forecast and is sold once it earns less than it loses in resale value. Faults, crises and margin calls are not included.${cfg.renewal && cfg.count < cfg.max ? ` You’ll choose for the other ${cfg.max - cfg.count} next.` : ''}${loans ? ` <b>These GPUs back a ${fmtM(loans)} loan: on spot, or if sold, the lender can demand early repayment.</b>` : ''}</p>`;
+  modal.classList.remove('hidden');
+
+  const draw = (activeId) => drawDeskChart(document.getElementById('desk-chart'), state, options, activeId, cfg.buy ? [getNav(state), ...baseRows.map((r) => r.nav)] : null);
+  const best = options.find((o) => o.best).id;
+  draw(best);
+  box.querySelectorAll('[data-opt]').forEach((btn) => {
+    btn.onpointerenter = btn.onfocus = () => draw(btn.dataset.opt);
+    btn.onpointerleave = () => draw(best);
+    btn.onclick = () => on.pick(options.find((o) => o.id === btn.dataset.opt), refNav);
+  });
+  box.querySelectorAll('[data-qty]').forEach((btn) => {
+    btn.onclick = () => on.count(cfg.count + Number(btn.dataset.qty));
+  });
+  box.querySelectorAll('[data-set-qty]').forEach((btn) => {
+    btn.onclick = () => on.count(Number(btn.dataset.setQty));
+  });
+  const cancel = box.querySelector('#desk-cancel');
+  if (cancel) cancel.onclick = on.cancel;
+}
+
+function drawDeskChart(canvas, state, options, activeId, notBuying) {
+  const { ctx, w, h } = fitCanvas(canvas);
+  const pw = w - CASH_PAD.l - CASH_PAD.r;
+  const ph = h - CASH_PAD.t - CASH_PAD.b;
+  const vals = [...options.flatMap((o) => o.path), ...(notBuying || [])];
+  const span = Math.max(1e6, Math.max(...vals) - Math.min(...vals));
+  const min = Math.min(...vals) - span * 0.06;
+  const max = Math.max(...vals) + span * 0.06;
+  const months = Math.max(1, CAMPAIGN_MONTHS - state.month);
+  const xOf = (i) => CASH_PAD.l + (i / months) * pw;
+  const yOf = (v) => CASH_PAD.t + ph - ((v - min) / (max - min)) * ph;
+  drawYAxis(ctx, w, min, max, yOf);
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  for (let m = Math.ceil(state.month / 12) * 12 + 1; m < CAMPAIGN_MONTHS; m += 12) ctx.fillText(formatMonthDate(m), xOf(m - state.month), h - 4);
+  const px = (path) => path.map((v, i) => [xOf(i), yOf(v)]);
+  if (notBuying) plotLine(ctx, px(notBuying), '#64748b', 1.5, [3, 4]);
+  for (const o of [...options].sort((a, b) => (a.id === activeId) - (b.id === activeId))) {
+    ctx.globalAlpha = o.id === activeId ? 1 : 0.45;
+    plotLine(ctx, px(o.path), LEASE_COLORS[o.id], o.id === activeId ? 3.5 : 1.8);
+  }
+  ctx.globalAlpha = 1;
 }
 
 export function renderPodInspector(state, pod, actions) {
   const el = document.getElementById('pod-inspector');
+  const focus = pod ? pod.typeId : 'b200';
+  if (focus !== spotChartView.focus) {
+    spotChartView.focus = focus;
+    spotChartView.shown.add(focus);
+    renderMarketPanel(state);
+  }
   if (!pod) {
     el.classList.add('hidden');
     return;
@@ -946,31 +1398,8 @@ export function renderPodInspector(state, pod, actions) {
     ? `<span class="chip-tag" style="background:rgba(16,185,129,0.2);color:#6ee7b7">${pod.contractMonthsLeft}m CONTRACT</span>`
     : `<span class="chip-tag tag-air">MERCHANT SPOT</span>`;
 
-  const contractBtns = state.econ.contracts
-    .filter((c) => c.id === 'spot' || pod.contractId === c.id || isContractEligible(state, spec, c))
-    .map((c) => {
-      const active = pod.contractId === c.id;
-      let disabled = false;
-      const rate = active && pod.contractMwYrM ? pod.contractMwYrM : getContractRate(state, c.id);
-      let note = rate ? `$${rate.toFixed(1)}M/MW` : `$${(state.spotPrices[pod.typeId] || 0).toFixed(2)}/hr`;
-      if (c.requires_hbm_gb && spec.node_hbm_gb < c.requires_hbm_gb) {
-        disabled = true;
-        note = `Need ${(c.requires_hbm_gb / 1000).toFixed(1)}TB HBM`;
-      } else if (c.requires_cuda && spec.vendor !== 'NVIDIA') {
-        disabled = true;
-        note = 'CUDA Only';
-      } else if (c.id === 'bridge' && state.month > 22) {
-        disabled = true;
-        note = 'TPU Replaced';
-      } else if (pod.contractId !== 'spot' && pod.contractId !== 'bridge' && pod.contractMonthsLeft > 0 && !active) {
-        disabled = true;
-        note = `Locked ${pod.contractMonthsLeft}m`;
-      }
-      return `<button class="c-btn ${active ? 'active' : ''}" data-contract="${c.id}" ${disabled ? 'disabled' : ''}>
-        ${c.name}<small>${note}</small>
-      </button>`;
-    })
-    .join('');
+  const locked = pod.contractId !== 'spot' && pod.contractId !== 'bridge' && pod.contractMonthsLeft > 0;
+  const siblings = getComparablePods(state, pod.typeId).length;
 
   const canPrepay = (pod.contractId === 'take_or_pay' || pod.contractId === 'bank_cage') && pod.prepaidMonths === 0 && pod.contractMonthsLeft >= 6;
 
@@ -994,18 +1423,9 @@ export function renderPodInspector(state, pod, actions) {
       <div><small>Utilization</small><strong>${Math.round(pod.lastUtil * 100)}%</strong></div>
     </div>
 
-    ${(() => {
-      const lv = getLockVsSpot(state, spec);
-      const cls = lv.call === 'LOCK' ? 'good' : lv.call === 'SPOT' ? 'warn' : 'muted';
-      return `<div class="decide-strip">
-        <div><small>Spot now</small><strong>$${lv.nowMw.toFixed(1)}M</strong></div>
-        <div><small>Fwd avg ${lv.term}m</small><strong>$${lv.fwdAvgMw.toFixed(1)}M</strong></div>
-        <div><small>Best lock</small><strong>${lv.best ? `$${lv.best.rate.toFixed(1)}M` : '—'}</strong></div>
-        <div><small>Call</small><strong class="${cls}">${lv.call}</strong></div>
-      </div>`;
-    })()}
-    <div style="font-size:0.7rem;color:var(--muted);margin-bottom:5px;text-transform:uppercase;font-weight:700;">Assign / Re-Lease Contract · $M per MW-yr</div>
-    <div class="contract-grid">${contractBtns}</div>
+    ${locked
+      ? `<p class="insp-lock">Locked at <b>$${pod.contractMwYrM.toFixed(1)}M/MW-yr</b> until ${formatMonthDate(state.month + pod.contractMonthsLeft)}. You'll get offers when it ends.</p>`
+      : `<button class="act-btn primary insp-compare" data-cfo="lease:${pod.typeId}">Compare spot vs contracts${siblings > 1 ? ` (${siblings}× ${pod.short})` : ''} →</button>`}
 
     <div class="insp-actions">
       ${canPrepay || pod.prepaidMonths > 0 ? `<button class="act-btn good" id="btn-prepay" style="flex:1" ${!canPrepay ? 'disabled' : ''}>
@@ -1016,9 +1436,6 @@ export function renderPodInspector(state, pod, actions) {
   `;
 
   el.querySelector('#btn-close-insp').onclick = () => actions.onCloseInspector();
-  el.querySelectorAll('[data-contract]').forEach((btn) => {
-    btn.onclick = () => actions.onAssignContract(pod.id, btn.dataset.contract);
-  });
   const pre = el.querySelector('#btn-prepay');
   if (pre) pre.onclick = () => actions.onPrepay(pod.id);
   el.querySelector('#btn-scrap').onclick = () => actions.onScrap(pod.id);
@@ -1059,7 +1476,7 @@ export function renderEndModal(state, onRestart) {
     <div class="end-tiles">
       <div class="end-tile"><small>Equity MOIC</small><strong style="color:${score.moic >= 1 ? 'var(--emerald)' : 'var(--red)'}">${score.moic.toFixed(2)}×</strong></div>
       <div class="end-tile"><small>Realized IRR</small><strong style="color:${score.irr >= 0 ? 'var(--accent)' : 'var(--red)'}">${(score.irr * 100).toFixed(1)}%</strong></div>
-      <div class="end-tile"><small>Final Equity Value</small><strong>${fmtM(score.finalVal)}</strong></div>
+      <div class="end-tile"><small>Final Net Asset Value</small><strong>${fmtM(score.finalVal)}</strong></div>
       <div class="end-tile"><small>Scale (${score.hallsCount} Halls)</small><strong>${score.peakMw.toFixed(2)} MW</strong></div>
       <div class="end-tile"><small>2nd-Life Real vs Naive</small><strong style="color:#d8b4fe">${fmtM(score.secondLifeReal)} / ${fmtM(score.secondLifeNaive)}</strong></div>
       <div class="end-tile"><small>Total Interest Paid</small><strong style="color:var(--amber)">${fmtM(score.totalInterest)}</strong></div>
@@ -1099,6 +1516,7 @@ export function renderEndModal(state, onRestart) {
 
 export function showToast(text, type = 'info') {
   const stack = document.getElementById('toast-stack');
+  for (const t of [...stack.children]) if (t.textContent === text) t.remove(); // repeat message: refresh, don't stack
   const div = document.createElement('div');
   div.className = `toast ${type}`;
   div.textContent = text;
