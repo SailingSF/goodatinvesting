@@ -99,7 +99,7 @@
 
             <div class="stage-overlay-bottom">
               <div class="cam-controls">
-                <button id="btn-toggle-telemetry" class="mini-btn" title="Toggle Live Finance Charts">▴ Charts</button>
+                <button id="btn-toggle-telemetry" class="mini-btn" title="Swap between your forecast and detailed finance charts">More charts</button>
                 <button id="btn-zoom-in" class="mini-btn" title="Zoom In">+</button>
                 <button id="btn-zoom-out" class="mini-btn" title="Zoom Out">−</button>
                 <button id="btn-center" class="mini-btn" title="Recenter Camera">Center</button>
@@ -107,8 +107,17 @@
             </div>
           </div>
 
-          <!-- LIVE FINANCIAL CHARTS (collapsed by default; CFO bar carries the headline numbers) -->
-          <div id="telemetry-dock" class="telemetry-dock hidden">
+          <!-- FORECAST DOCK: what's locked in, what's exposed, and where net worth is heading -->
+          <div id="telemetry-dock" class="telemetry-dock" data-view="cash">
+            <div class="cash-panel">
+              <div class="market-head"><span>INCOME vs BILLS</span><span id="flow-readout" class="flow-readout"></span></div>
+              <canvas id="chart-flow" class="spot-chart"></canvas>
+            </div>
+            <div class="cash-panel">
+              <div class="market-head"><span>NET WORTH</span><strong id="nav-readout" class="market-readout"></strong></div>
+              <canvas id="chart-nav" class="spot-chart"></canvas>
+            </div>
+
             <div class="tele-card">
               <div class="tele-head">
                 <span>REVENUE vs. COSTS &amp; MARGIN</span>
@@ -131,7 +140,7 @@
               <div class="tele-legend">
                 <span style="color:#10b981">━ Cash</span>
                 <span style="color:#ef4444">━ Debt</span>
-                <span style="color:#38bdf8">━ Equity</span>
+                <span style="color:#38bdf8">━ Stock value</span>
               </div>
             </div>
 
@@ -189,14 +198,14 @@
           <p class="start-sub">
             Run an AI neocloud from Dec 2026 to Dec 2032. Borrow against contracts, choose between shortage-priced spot and boring locks, chase cheap power, and try not to get liquidated when the 2028 Polymarket curve and the TPU v7 ceiling arrive.
           </p>
-          <p class="start-rules"><b>Score</b> = equity MOIC in Dec 2032 &nbsp;·&nbsp; <b>Game over</b> = cash below −$5M for 2 straight months</p>
+          <p class="start-rules"><b>Score</b> = net asset value in Dec 2032 ÷ starting equity &nbsp;·&nbsp; <b>Game over</b> = cash below −$5M for 2 straight months</p>
         </div>
 
         <div class="scenario-grid" id="scenario-grid"></div>
 
         <div class="start-tips">
           <span><strong>1. Lever up:</strong> <b>Deals</b> sign a contract and finance 85% of the GPUs with SPV/DDTL debt. Lock rates fall every month as the forward curve rolls down.</span>
-          <span><strong>2. Spot or lock:</strong> <b>Market</b> charts every chip's spot rate against today's contract offers and makes the call for you.</span>
+          <span><strong>2. Spot or lock:</strong> When a contract ends, time stops and you compare every option side by side. The charts under the floor show what's locked in and where your net worth is heading.</span>
           <span><strong>3. Power physics:</strong> Old chips die when rent drops below power + colo. After the Apr 2028 halving, bitcoin miners offer <b>$0/kWh</b> power that keeps air-cooled racks alive.</span>
         </div>
       </div>
@@ -215,6 +224,11 @@
         <p class="event-body" id="event-body"></p>
         <div class="event-choices" id="event-choices"></div>
       </div>
+    </div>
+
+    <!-- LEASING DESK MODAL (buying, renewing, re-leasing) -->
+    <div id="modal-desk" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="desk-title">
+      <div class="modal-card desk-card" id="desk-content"></div>
     </div>
 
     <!-- POST-MORTEM TEAR SHEET MODAL -->

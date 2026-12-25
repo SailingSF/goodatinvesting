@@ -7,6 +7,7 @@ import {
   computePodBreakEvenHr,
   buyPod,
   leaseHall,
+  maxAffordablePods,
   signContractDeal,
   borrowDebt,
   assignContract,
@@ -24,7 +25,14 @@ import {
   evictLosingPods,
   getBorrowingHeadroom,
   getCollateralTests,
-  quickDeployPod
+  quickDeployPod,
+  getAvailableContractDeals,
+  applyLease,
+  deployPods,
+  forkState,
+  getLeaseOptions,
+  getNav,
+  projectCash
 } from './sim.js';
 import { maybePickCrisis, CRISES } from './events.js';
 
@@ -143,6 +151,101 @@ assert(fired >= 1, 'At least one random crisis should hit over 6 years');
 const brk = CRISES.find((c) => c.id === 'shortage_breaks');
 brk.choices[0].apply(stC);
 assert.equal(stC.scenario.curveMode, 'p25');
+
+// 11. Score is real NAV (floored at 0), not the hype-multiple stock value
+const stN = createInitialState(econ, 'reality', 11);
+stN.lastPnL.equityValue = 1e12;
+assert.equal(computeFinalScore(stN).finalVal, stN.cash, 'Stock hype must not count toward the score');
+stN.cash = -1_000_000;
+assert.equal(computeFinalScore(stN).finalVal, 0, 'Negative NAV scores zero');
+
+// 12. HARD is actually harder: contracts reprice with the crash, and signing everything no longer wins
+const signEverything = (scenario, seed) => {
+  const s = createInitialState(econ, scenario, seed);
+  while (!s.gameOver) {
+    for (const d of getAvailableContractDeals(s)) {
+      if (d.netDuringContractMo < 0) continue;
+      if (!d.hasSpace && s.cash > d.equityDown + 10e6) leaseHall(s, d.spec.cooling === 'liquid' ? 'liquid' : 'air');
+      if (s.cash > d.equityDown + 4e6) signContractDeal(s, d.id);
+    }
+    evictLosingPods(s);
+    stepMonth(s);
+  }
+  return computeFinalScore(s).moic;
+};
+const rateAt = (scenario, month) => getContractRate({ ...createInitialState(econ, scenario, 1), month }, 'take_or_pay');
+assert(rateAt('crash', 12) < rateAt('reality', 12), 'Crash contract rates fall below standard');
+for (const seed of [1, 1917, 9253]) {
+  assert(signEverything('crash', seed) < signEverything('reality', seed), `HARD must score below STANDARD (seed ${seed})`);
+}
+
+// 13. Forecast uses the live formulas: contracted fleet, no surprises -> matches the simulation
+const stF = createInitialState(econ, 'reality', 77);
+signContractDeal(stF, 'meta_b200_3yr');
+const forecast = projectCash(stF);
+assert.equal(forecast.length, 72);
+assert.equal(forecast[35].ending, 3, 'Forecast shows all 3 contracts ending in month 36');
+let clean = 0;
+for (let i = 0; i < 30; i++) {
+  const row = projectCash(stF)[0];
+  stepMonth(stF);
+  if (stF.pods.some((p) => p.faultMonths) || stF.lastPnL.slaPenalties) continue;
+  clean++;
+  assert(Math.abs(row.net - stF.lastPnL.freeCashFlow) < 1, `Forecast drifted from sim in month ${stF.month}`);
+  assert(Math.abs(row.nav - getNav(stF)) < 1, 'Forecast net worth matches');
+}
+assert(clean > 5);
+
+// 14. Renewal desk: complete options, previews never touch the real game, choosing one delivers its forecast
+while (stF.month < 36) stepMonth(stF);
+const rolled = stF.pods.filter((p) => p.contractId === 'spot').map((p) => p.id);
+assert.equal(rolled.length, 3);
+const snap = JSON.stringify([stF.pods, stF.cash, stF.debts]);
+const opts = getLeaseOptions(stF, { podTypeId: 'b200', podIds: rolled, renewal: true });
+assert.equal(JSON.stringify([stF.pods, stF.cash, stF.debts]), snap, 'Previewing options must not change the game');
+assert.deepEqual(opts.map((o) => o.id), ['spot', 'extend', 'take_or_pay', 'sell']);
+const byId = Object.fromEntries(opts.map((o) => [o.id, o]));
+assert(byId.extend.nav < byId.spot.nav && byId.extend.navStress > byId.spot.navStress, 'Extension trades income for safety');
+assert(byId.sell.proceeds > 0 && byId.sell.netMo === 0);
+const pick = opts.find((o) => o.best);
+const real = forkState(stF);
+assert.equal(applyLease(real, rolled, pick).ok, true);
+assert(Math.abs(projectCash(real).at(-1).nav - pick.nav) < 1, 'You get the forecast you picked');
+// A spot crash can never improve an outcome
+for (const scenario of ['reality', 'crash', 'shortage']) {
+  for (const month of [0, 12, 24, 36, 48, 60]) {
+    const s = createInitialState(econ, scenario, 21);
+    s.cash = 60e6;
+    while (s.month < month) stepMonth(s);
+    for (const chip of ['h100', 'b200', 'b300']) {
+      for (const o of getLeaseOptions(s, { podTypeId: chip, buy: 2 })) {
+        assert(o.navStress <= o.nav + 1000, `${scenario} m${month} ${chip} ${o.id}: crash forecast beats base`);
+      }
+    }
+  }
+}
+// In a crash an unprofitable spot pod is forecast as sold, never as vanishing for nothing
+const stS = createInitialState(econ, 'crash', 3);
+const doomed = buyPod(stS, 'hall_1', 0, 0, 'a100').pod;
+const sellNow = getLeaseOptions(stS, { podTypeId: 'a100', podIds: [doomed.id] });
+assert(sellNow.every((o) => o.path.at(-1) > stS.cash), 'Dropped pods still return salvage');
+const buyOpts = getLeaseOptions(stF, { podTypeId: 'b300', buy: 2 });
+assert(buyOpts.length >= 3 && !buyOpts.some((o) => o.id === 'sell'));
+const cash0 = stF.cash;
+assert.equal(deployPods(stF, 'b300', 2).pods.length, 2);
+assert(stF.cash < cash0);
+
+// 15. Bulk buying: the max is really buyable, and the stated limit is right
+const stB = createInitialState(econ, 'reality', 4);
+const byCash = maxAffordablePods(stB, 'b200');
+assert.equal(byCash.limit, 'cash');
+assert.equal(deployPods(stB, 'b200', byCash.max).pods.length, byCash.max);
+assert.equal(maxAffordablePods(stB, 'b200').max, 0);
+stB.cash = 1e9;
+leaseHall(stB, 'air');
+const byBays = maxAffordablePods(stB, 'b200');
+assert.equal(byBays.limit, 'bays');
+assert.equal(deployPods(stB, 'b200', byBays.max).pods.length, byBays.max);
 
 // Full 72-month run completes cleanly
 for (let i = 0; i < 72; i++) stepMonth(stCw);

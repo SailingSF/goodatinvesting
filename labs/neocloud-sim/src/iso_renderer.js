@@ -7,6 +7,12 @@ import { canPlacePod, getHallSlotCoords, getHallUsedMw, getPodSpec } from './sim
 const TILE_W = 112;
 const TILE_H = 60;
 
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function hallColor(h) {
+  return h.owned ? '#fbbf24' : h.cooling === 'liquid' ? '#38bdf8' : h.cooling === 'miner' ? '#f59e0b' : '#34d399';
+}
+
 export class IsoRenderer {
   constructor(canvas, manifest, callbacks = {}) {
     this.canvas = canvas;
@@ -44,6 +50,7 @@ export class IsoRenderer {
     ];
 
     this.time = 0;
+    this.flow = 0; // power-pulse phase; only advances while the clock runs
     this._bindInput();
   }
 
@@ -126,8 +133,14 @@ export class IsoRenderer {
     return { col, row };
   }
 
-  spawnPopup(col, row, text, color = '#34d399') {
-    this.popups.push({ col, row, text, color, life: 1.9, maxLife: 1.9 });
+  // One popup per bay: a higher-priority one (fault, contract end) is never replaced by a cash popup.
+  spawnPopup(col, row, text, color = '#34d399', priority = 0) {
+    const i = this.popups.findIndex((p) => p.col === col && p.row === row);
+    if (i !== -1) {
+      if (this.popups[i].priority > priority) return;
+      this.popups.splice(i, 1);
+    }
+    this.popups.push({ col, row, text, color, priority, life: 1.9, maxLife: 1.9 });
   }
 
   spawnSparks(col, row, color = '#f59e0b', count = 14) {
@@ -275,6 +288,7 @@ export class IsoRenderer {
 
   update(dt) {
     this.time += dt;
+    if (this.state && !this.state.paused) this.flow = (this.flow + dt * 0.22) % 1;
 
     // Smooth camera glide when jumping between halls
     if (this.targetCamX !== null && this.targetCamY !== null) {
@@ -386,6 +400,60 @@ export class IsoRenderer {
     }
   }
 
+  // Soft light pooling under a leased hall
+  _drawHallGlow(ctx, h, occupied) {
+    const pos = this.gridToScreen(h.origin_col + h.cols / 2, h.origin_row + h.rows / 2);
+    const radius = ((h.cols + h.rows) / 2) * (TILE_W / 2) * this.zoom * 1.35;
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    ctx.scale(1, TILE_H / TILE_W);
+    const g = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, radius);
+    g.addColorStop(0, hallColor(h));
+    g.addColorStop(1, 'transparent');
+    ctx.globalAlpha = occupied ? 0.3 : 0.14;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Power feed from the substation/plant around the hall's front edge, with pulses while the clock runs
+  _drawPowerFeed(ctx, h) {
+    const near = h.side === 'left' ? h.origin_col : h.origin_col + h.cols;
+    const far = h.side === 'left' ? h.origin_col + h.cols : h.origin_col;
+    const front = h.origin_row + h.rows;
+    const path = [[near, h.origin_row + 1.5], [near, front], [far, front]];
+    const down = front - path[0][1];
+    const total = down + h.cols;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = hallColor(h);
+    ctx.lineWidth = 2 * this.zoom;
+    ctx.globalAlpha = 0.4;
+    ctx.beginPath();
+    path.forEach(([c, r], i) => {
+      const p = this.gridToScreen(c, r);
+      if (i) ctx.lineTo(p.x, p.y);
+      else ctx.moveTo(p.x, p.y);
+    });
+    ctx.stroke();
+    if (!REDUCED_MOTION.matches) {
+      for (let i = 0; i < 3; i++) {
+        const d = ((this.flow + i / 3) % 1) * total;
+        const p = d < down
+          ? this.gridToScreen(near, path[0][1] + d)
+          : this.gridToScreen(near + Math.sign(far - near) * (d - down), front);
+        for (const [r, a] of [[6, 0.25], [2.5, 1]]) {
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r * this.zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   render() {
     const ctx = this.ctx;
     const rect = this.canvas.getBoundingClientRect();
@@ -433,7 +501,9 @@ export class IsoRenderer {
     }
 
     // 2. Render every leased hall's floor tiles + unmistakable bay frames!
-    const pulse = 0.55 + 0.45 * Math.sin(this.time * 6);
+    const pulse = REDUCED_MOTION.matches ? 0.8 : 0.55 + 0.45 * Math.sin(this.time * 6);
+    const poweredHalls = new Set(this.state.pods.map((p) => p.hallId));
+    for (const h of this.state.halls) this._drawHallGlow(ctx, h, poweredHalls.has(h.id));
     const placingSpec = this.placementPodType ? getPodSpec(this.state.econ, this.placementPodType) : null;
 
     for (const h of this.state.halls) {
@@ -470,7 +540,7 @@ export class IsoRenderer {
                   isHovered ? 2.5 : 1.7
                 );
                 ctx.fillStyle = isHovered ? '#ffffff' : '#6ee7b7';
-                ctx.font = `700 ${Math.max(8, Math.round(10 * this.zoom))}px "JetBrains Mono", monospace`;
+                ctx.font = `700 ${Math.max(8, Math.round(10 * this.zoom))}px "Space Grotesk", monospace`;
                 ctx.textAlign = 'center';
                 ctx.fillText(isHovered ? '+ DEPLOY' : `+ ${label}`, pos.x, pos.y + (TILE_H * 0.55) * this.zoom);
               } else {
@@ -485,7 +555,7 @@ export class IsoRenderer {
                 );
                 if (isHovered) {
                   ctx.fillStyle = '#fca5a5';
-                  ctx.font = `700 ${Math.max(8, Math.round(9 * this.zoom))}px "JetBrains Mono", monospace`;
+                  ctx.font = `700 ${Math.max(8, Math.round(9 * this.zoom))}px "Space Grotesk", monospace`;
                   ctx.textAlign = 'center';
                   ctx.fillText('✕', pos.x, pos.y + (TILE_H * 0.56) * this.zoom);
                 }
@@ -502,7 +572,7 @@ export class IsoRenderer {
                 isPickedBay || isHovered ? [] : [4, 4]
               );
               ctx.fillStyle = isPickedBay ? '#e0f2fe' : isHovered ? '#bae6fd' : 'rgba(148, 163, 184, 0.5)';
-              ctx.font = `600 ${Math.max(8, Math.round(9 * this.zoom))}px "JetBrains Mono", monospace`;
+              ctx.font = `600 ${Math.max(8, Math.round(9 * this.zoom))}px "Space Grotesk", monospace`;
               ctx.textAlign = 'center';
               ctx.fillText(isHovered ? `+ ${label}` : label, pos.x, pos.y + (TILE_H * 0.55) * this.zoom);
             }
@@ -510,6 +580,8 @@ export class IsoRenderer {
         }
       }
     }
+
+    for (const h of this.state.halls) if (poweredHalls.has(h.id)) this._drawPowerFeed(ctx, h);
 
     // 3. Draw the "+ LEASE NEXT HALL" blueprint pad at the next infinite campus slot!
     const nextCoords = getHallSlotCoords(this.state.halls.length);
@@ -534,19 +606,21 @@ export class IsoRenderer {
     ctx.fillStyle = padHovered ? 'rgba(14, 165, 233, 0.95)' : 'rgba(15, 23, 42, 0.9)';
     ctx.strokeStyle = padHovered ? '#e0f2fe' : '#38bdf8';
     ctx.lineWidth = 1.5;
-    const bw = 165;
+    const padSub = 'Air · Liquid DLC · Miner · Owned';
+    ctx.font = '600 10px "Space Grotesk", monospace';
+    const bw = ctx.measureText(padSub).width + 24;
     const bh = 38;
     ctx.beginPath();
     ctx.roundRect(padCenter.x - bw / 2, padCenter.y - bh / 2, bw, bh, 8);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.font = '700 11px "Space Grotesk", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`+ LEASE HALL #${this.state.halls.length + 1}`, padCenter.x, padCenter.y - 2);
     ctx.fillStyle = padHovered ? '#e0f2fe' : '#94a3b8';
-    ctx.font = '600 9.5px "JetBrains Mono", monospace';
-    ctx.fillText('Air · Liquid DLC · Miner · Owned', padCenter.x, padCenter.y + 12);
+    ctx.font = '600 10px "Space Grotesk", monospace';
+    ctx.fillText(padSub, padCenter.x, padCenter.y + 12);
     ctx.restore();
 
     // 4. Collect Z-sorted drawables (pods, hall infrastructure, roaming techs)
@@ -565,16 +639,16 @@ export class IsoRenderer {
       drawables.push({
         depth: t.col + t.row + 0.15,
         draw: () => {
-          const bob = Math.sin(this.time * 10 + t.col) * 2;
+          const bob = REDUCED_MOTION.matches ? 0 : Math.sin(this.time * 10 + t.col) * 2;
           const pos = this.gridToScreen(t.col, t.row);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.beginPath();
+          ctx.ellipse(pos.x, pos.y + (TILE_H / 2) * this.zoom, 26 * this.zoom, 11 * this.zoom, 0, 0, Math.PI * 2);
+          ctx.fill();
           ctx.save();
           ctx.translate(0, bob);
           this._drawSprite(ctx, 'infra/tech.png', t.col, t.row, 0.92, t.dir < 0);
           ctx.restore();
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.beginPath();
-          ctx.ellipse(pos.x, pos.y + (TILE_H / 2) * this.zoom, 10 * this.zoom, 5 * this.zoom, 0, 0, Math.PI * 2);
-          ctx.fill();
         }
       });
     }
@@ -595,10 +669,10 @@ export class IsoRenderer {
       const count = this.state.pods.filter((p) => p.hallId === h.id).length;
       const capBays = h.cols * h.rows;
       const anchor = this.gridToScreen(h.origin_col + h.cols / 2 - 0.5, h.origin_row + h.rows + 0.15);
-      const tagColor = h.owned ? '#fbbf24' : h.cooling === 'liquid' ? '#38bdf8' : h.cooling === 'miner' ? '#f59e0b' : '#34d399';
+      const tagColor = hallColor(h);
       const text = `${h.code} · ${h.short} · ${count}/${capBays}`;
       ctx.save();
-      ctx.font = '700 10.5px "JetBrains Mono", monospace';
+      ctx.font = '700 10.5px "Space Grotesk", monospace';
       const tw = ctx.measureText(text).width + 18;
       ctx.fillStyle = 'rgba(9, 14, 24, 0.88)';
       ctx.strokeStyle = tagColor;
@@ -627,12 +701,16 @@ export class IsoRenderer {
       const prog = 1 - pop.life / pop.maxLife;
       ctx.save();
       ctx.globalAlpha = Math.min(1, pop.life * 1.4);
-      ctx.font = '700 12px "JetBrains Mono", monospace';
+      ctx.font = '700 12px "Space Grotesk", monospace';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#020617';
-      ctx.fillText(pop.text, pos.x + 1, pos.y - 44 * this.zoom - prog * 34 + 1);
+      const y = pos.y - 64 * this.zoom - prog * 26;
+      const pw = ctx.measureText(pop.text).width + 12;
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(pos.x - pw / 2, y - 13, pw, 18, 5);
+      ctx.fill();
       ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pos.x, pos.y - 44 * this.zoom - prog * 34);
+      ctx.fillText(pop.text, pos.x, y);
       ctx.restore();
     }
 
@@ -667,7 +745,7 @@ export class IsoRenderer {
 
   _drawCursorTooltip(ctx, x, y, text, borderColor) {
     ctx.save();
-    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.font = '700 11px "Space Grotesk", monospace';
     const w = ctx.measureText(text).width + 18;
     const h = 24;
     const rect = this.canvas.getBoundingClientRect();
@@ -689,6 +767,12 @@ export class IsoRenderer {
   _drawPod(ctx, pod) {
     const pos = this.gridToScreen(pod.col, pod.row);
     const isSelected = pod.id === this.selectedPodId;
+
+    // Soft contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(pos.x + 5 * this.zoom, pos.y + (TILE_H / 2 + 5) * this.zoom, 52 * this.zoom, 27 * this.zoom, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     // Base glow ring: Selected > Paradox > Second Life > Overlay
     if (isSelected) {
@@ -717,12 +801,16 @@ export class IsoRenderer {
       : pod.contractId === 'take_or_pay'
       ? '#10b981'
       : '#34d399';
-    const blink = Math.sin(this.time * 6 + pod.id * 1.9) > -0.2;
+    const blink = REDUCED_MOTION.matches || Math.sin(this.time * 6 + pod.id * 1.9) > -0.2;
     if (blink) {
       ctx.fillStyle = ledColor;
-      ctx.beginPath();
-      ctx.arc(pos.x + 12 * this.zoom, pos.y - 26 * this.zoom, 3 * this.zoom, 0, Math.PI * 2);
-      ctx.fill();
+      for (const [r, a] of [[9, 0.18], [5.5, 0.3], [3, 1]]) {
+        ctx.globalAlpha = a;
+        ctx.beginPath();
+        ctx.arc(pos.x + 12 * this.zoom, pos.y - 26 * this.zoom, r * this.zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
 
     // Cobwebs on underwater Free GPU Paradox pods
@@ -772,7 +860,7 @@ export class IsoRenderer {
     }
 
     ctx.save();
-    ctx.font = `700 ${Math.max(8, Math.round(9.5 * this.zoom))}px "JetBrains Mono", monospace`;
+    ctx.font = `700 ${Math.max(8, Math.round(9.5 * this.zoom))}px "Space Grotesk", monospace`;
     const bw = ctx.measureText(label).width + 10;
     const bh = 15 * Math.max(0.85, this.zoom * 0.9);
     const by = pos.y - 54 * this.zoom;

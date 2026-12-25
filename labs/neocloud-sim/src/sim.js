@@ -388,20 +388,21 @@ export function getPodPrice(state, spec) {
   return Math.round(base * Math.pow(Math.max(0.15, Math.min(1, now / start)), 0.75));
 }
 
-function avgExpectedB200(state, from, term) {
+function avgExpectedB200(state, from, term, opts = { expected: true }) {
   let sum = 0;
-  for (let t = from; t < from + term; t++) sum += computeSpotPrices(state, t, { expected: true }).b200;
+  for (let t = from; t < from + term; t++) sum += computeSpotPrices(state, t, opts).b200;
   return sum / term;
 }
 
-// New contracts are priced off the forward curve: a 5-yr lock signed in 2029 prices 2029–2034 rents, not 2026's.
+// New contracts are priced off the scenario's own forward curve, relative to the median curve the list rates were
+// quoted on (so a p25 crash drags contract rates down with hardware prices): a 5-yr lock signed in 2029 prices 2029–2034 rents, not 2026's.
 export function getContractRate(state, contractId, baseRate = null, termMonths = null, baseMonth = 0) {
   const c = state.econ.contracts.find((x) => x.id === contractId);
   const base = baseRate ?? c?.mw_yr_m;
   if (!base) return null;
   if (state.twitterMathActive) return base;
   const term = Math.max(1, termMonths ?? c.duration_months);
-  let mult = Math.min(1, avgExpectedB200(state, state.month, term) / avgExpectedB200(state, baseMonth, term));
+  let mult = Math.min(1, avgExpectedB200(state, state.month, term, { forward: true }) / avgExpectedB200(state, baseMonth, term));
   if (contractId === 'bank_cage') mult = Math.sqrt(mult); // enterprise self-hosting demand is stickier (TPU-immune)
   return Math.max(RATE_FLOOR_MW_YR, base * mult);
 }
@@ -419,7 +420,7 @@ export function isContractEligible(state, spec, contract) {
   return true;
 }
 
-// Spot-vs-lock call for one chip: best eligible lock vs Polymarket-median spot averaged over that lock's term.
+// Spot-vs-lock call for one chip: best eligible lock vs forecast spot averaged over that lock's term.
 export function getLockVsSpot(state, spec) {
   const nowMw = spotToMwYr(state, spec, state.spotPrices[spec.id] || spec.dec26_spot_hr);
   let best = null;
@@ -431,7 +432,7 @@ export function getLockVsSpot(state, spec) {
   const term = best ? best.term : 24;
   let sum = 0;
   for (let t = state.month; t < state.month + term; t++) {
-    sum += spotToMwYr(state, spec, computeSpotPrices(state, t, { expected: true })[spec.id]);
+    sum += spotToMwYr(state, spec, computeSpotPrices(state, t, { forward: true })[spec.id]);
   }
   const fwdAvgMw = sum / term;
   const call = !best ? 'SPOT ONLY' : best.rate >= fwdAvgMw ? 'LOCK' : 'SPOT';
@@ -725,9 +726,9 @@ export function getAvailableContractDeals(state) {
     const perPod = estimatePodUnitEcon(state, spec, d.contractId, null, d.mwYrM);
     const totalContractNetBeforeDebt = perPod.netMo * d.podCount;
     const netDuringContractMo = totalContractNetBeforeDebt - monthlyDebtPmt;
-    // Estimate Second-Life monthly cash at month + contractMonths on Polymarket median!
+    // Estimate Second-Life monthly cash at month + contractMonths on the market forecast
     const futureMonth = Math.min(CAMPAIGN_MONTHS, state.month + d.contractMonths);
-    const futureSpotMap = computeSpotPrices(state, futureMonth, { expected: true });
+    const futureSpotMap = computeSpotPrices(state, futureMonth, { forward: true });
     const futureSpotHr = futureSpotMap[d.podTypeId] || spec.dec26_spot_hr * 0.35;
     const activeGpus = spec.gpus * (1 - spec.rec_spares);
     const futureRevMo = activeGpus * HOURS_PER_MONTH * spec.base_util * futureSpotHr;
@@ -867,11 +868,12 @@ export function getBorrowingHeadroom(state) {
   return { ddtlAvail, spvAvail, seniorAvail, convAvail, convEligible };
 }
 
-// opts.expected: Polymarket Nov-29 median path (no regime noise, no shocks) — what the market *expects*.
+// opts.expected: Polymarket Nov-29 median path (no regime noise, no shocks) — the fixed baseline.
+// opts.forward: the scenario's own curve without noise or shocks — what the market forecasts from here.
 export function computeSpotPrices(state, month, opts = {}) {
   const { econ, twitterMathActive } = state;
-  const expected = !!opts.expected;
-  const scenario = expected
+  const expected = !!(opts.expected || opts.forward);
+  const scenario = opts.expected
     ? { ...state.scenario, curveMode: 'median', asicFloorStrength: 1.0 }
     : state.scenario;
   if (twitterMathActive) {
@@ -1026,17 +1028,21 @@ export function quickDeployPod(state, podTypeId, preferredHallId = null) {
   return buyPod(state, bays[0].hallId, bays[0].col, bays[0].row, podTypeId);
 }
 
+function salvageValue(pod) {
+  let salvagePct = pod.cooling === 'liquid' ? 0.18 : 0.42;
+  if (pod.typeId === 'h200') salvagePct = 0.58;
+  if (pod.typeId === 'a100') salvagePct = 0.12;
+  const ageDecay = Math.max(0.15, 1 - pod.ageMonths / 66);
+  return Math.round(pod.bookCapex * salvagePct * ageDecay);
+}
+
 export function scrapPod(state, podId) {
   const idx = state.pods.findIndex((p) => p.id === podId);
   if (idx === -1) return { ok: false, reason: 'Pod not found.' };
   const pod = state.pods[idx];
   const spec = getPodSpec(state.econ, pod.typeId);
 
-  let salvagePct = pod.cooling === 'liquid' ? 0.18 : 0.42;
-  if (pod.typeId === 'h200') salvagePct = 0.58;
-  if (pod.typeId === 'a100') salvagePct = 0.12;
-  const ageDecay = Math.max(0.15, 1 - pod.ageMonths / 66);
-  const salvage = Math.round(pod.bookCapex * salvagePct * ageDecay);
+  const salvage = salvageValue(pod);
 
   let breakFee = 0;
   if ((pod.contractId === 'take_or_pay' || pod.contractId === 'bank_cage') && pod.contractMonthsLeft > 0) {
@@ -1218,6 +1224,217 @@ export function turnOnReality(state) {
   state.tickerItems.unshift('REALITY CHECK ACTIVATED: Liquid colo $220/kW-mo, 13% NVL72 spares, and Polymarket curves are now LIVE!');
 }
 
+// One pod's gross revenue for one month. Shared by the live simulation and the forecast.
+function podGross(state, pod, spec, hall, spotHr, month) {
+  const spares = state.twitterMathActive ? 0 : spec.gpus_per_server === 72 ? state.nvlSpareReserve : spec.rec_spares;
+  const activeGpus = pod.gpus * (1 - spares);
+  const curtail = state.twitterMathActive ? 0 : hall.curtail || 0;
+  const contracted = pod.contractId !== 'spot';
+  let util = spec.vendor === 'AMD' ? Math.min(0.88, spec.base_util + state.rocmLevel * 0.075) : spec.base_util;
+  if (contracted) {
+    util = Math.min(0.95, 0.90 + state.salesLevel * 0.015);
+  } else {
+    util = Math.min(0.93, util + state.salesLevel * 0.03);
+    if (pod.typeId === 'a100' && month > 12) util *= 0.72;
+    if (pod.typeId === 'h100' && month > 30) util *= 0.85;
+    if (pod.isSecondLife) util *= 0.90; // aged pods face slightly thinner merchant utilization
+  }
+  if (pod.faultMonths > 0) util *= spec.gpus_per_server === 72 ? 0.55 : 0.78;
+  util *= 1 - curtail;
+  const gross = contracted
+    ? ((pod.itMw * pod.contractMwYrM * 1e6) / 12) * (pod.faultMonths > 0 ? 0.85 : 1) * (1 - curtail) // curtailed hours = SLA credits
+    : activeGpus * HOURS_PER_MONTH * util * spotHr;
+  return { util, activeGpus, gross };
+}
+
+function podCosts(state, pod, hall, powerMult = 1) {
+  if (state.twitterMathActive) return { power: pod.itMw * 1000 * HOURS_PER_MONTH * 0.15 * 0.65, colo: 0, maint: 0 };
+  const r = hallRates(state, hall);
+  return {
+    power: pod.itMw * 1000 * r.pue * HOURS_PER_MONTH * r.power * powerMult,
+    colo: pod.itMw * 1000 * r.colo,
+    maint: (pod.bookCapex * state.econ.facility_costs.maint_annual_capex_pct) / 12
+  };
+}
+
+// Never below scrap value, so there's nothing to gain by scrapping the whole fleet in the final month.
+function resaleValue(pods) {
+  return pods.reduce((acc, p) => acc + Math.max(salvageValue(p), p.bookCapex * Math.max(0, 1 - p.ageMonths / 72) * (p.paradox ? 0.1 : 0.48)), 0);
+}
+
+// Net worth = the score: cash + hardware at resale value - debt.
+export function getNav(state) {
+  return state.cash + resaleValue(state.pods) - getTotalDebt(state);
+}
+
+// Month-by-month forecast to Dec 2032 if you change nothing: contracts run off to spot, debt amortizes, unpledged
+// pods are sold once they earn less than the resale value they lose by waiting. Excludes surprises (faults, crises, margin calls).
+export function projectCash(state, { spotMult = 1, podIds = [] } = {}) {
+  const group = new Set(podIds);
+  const pledged = new Set(state.debts.flatMap((d) => d.backedPodIds || []));
+  const sga = state.twitterMathActive ? 0 : state.econ.facility_costs.sga_rev_pct;
+  const team = state.salesLevel * 180_000 + state.rocmLevel * 320_000;
+  let pods = state.pods.map((p) => ({ ...p }));
+  let debts = state.debts.map((d) => ({ ...d }));
+  let cash = state.cash;
+  const rows = [];
+  for (let month = state.month + 1; month <= CAMPAIGN_MONTHS; month++) {
+    const spotHr = computeSpotPrices(state, month, { forward: true });
+    const powerMult = month - state.month <= state.powerShockMonths ? state.powerShockMult : 1;
+    const row = { month, locked: 0, spot: 0, costs: team, debt: 0, groupNet: 0, groupRev: 0, ending: 0 };
+    pods = pods.filter((p) => {
+      const spec = getPodSpec(state.econ, p.typeId);
+      const hall = getHall(state, p.hallId) || state.halls[0];
+      const contracted = p.contractId !== 'spot';
+      p.ageMonths += 1;
+      if (p.faultMonths > 0) p.faultMonths -= 1;
+      let rev = podGross(state, p, spec, hall, spotHr[p.typeId] * spotMult, month).gross;
+      const c = podCosts(state, p, hall, powerMult);
+      if (p.prepaidMonths > 0 && contracted) {
+        p.prepaidMonths -= 1;
+        rev = 0;
+      }
+      const costs = c.power + c.colo + c.maint + rev * sga;
+      const lastMonthSalvage = salvageValue({ ...p, ageMonths: p.ageMonths - 1 });
+      if (!contracted && rev - costs < lastMonthSalvage - salvageValue(p) && !pledged.has(p.id)) {
+        cash += lastMonthSalvage;
+        return false;
+      }
+      if (contracted && p.contractMonthsLeft > 0 && --p.contractMonthsLeft === 0) {
+        p.contractId = 'spot';
+        p.isSecondLife = true;
+        row.ending += 1;
+      }
+      row[contracted ? 'locked' : 'spot'] += rev;
+      row.costs += costs;
+      if (group.has(p.id)) {
+        row.groupNet += rev - costs;
+        row.groupRev += rev;
+      }
+      return true;
+    });
+    debts = debts.filter((d) => {
+      const interest = d.principal * (d.rate / 12);
+      d.monthsLeft -= 1;
+      const principal = d.monthsLeft <= 0 ? d.principal : d.amortizing ? Math.min(d.principal, Math.max(0, d.monthlyPayment - interest)) : 0;
+      d.principal -= principal;
+      row.debt += interest + principal;
+      return d.principal > 1000;
+    });
+    row.net = row.locked + row.spot - row.costs - row.debt;
+    cash += row.net;
+    row.cash = cash;
+    row.nav = cash + resaleValue(pods) - debts.reduce((a, d) => a + d.principal, 0);
+    rows.push(row);
+  }
+  return rows;
+}
+
+// Throwaway copy for "what if I did this?" previews: the real actions run on it, then projectCash.
+export function forkState(state) {
+  const { econ, pendingEvent, ...rest } = state;
+  return { ...structuredClone({ ...rest, history: [], spotHistory: [], lastTickEvents: [] }), econ, pendingEvent: null };
+}
+
+// How many you can buy right now, and whether cash or open bays is the limit.
+export function maxAffordablePods(state, podTypeId) {
+  const spec = getPodSpec(state.econ, podTypeId);
+  const byCash = Math.floor(state.cash / getPodPrice(state, spec));
+  const bays = findFreeBaysForPod(state, podTypeId, byCash + 1).length;
+  return { max: Math.min(byCash, bays), limit: bays <= byCash ? 'bays' : 'cash' };
+}
+
+// Buy `count` pods, the first into the player's chosen bay when it fits.
+export function deployPods(state, podTypeId, count, bay = null) {
+  const pods = [];
+  let res = { ok: false, reason: 'Nothing to buy.' };
+  while (pods.length < count) {
+    res = bay && !pods.length ? buyPod(state, bay.hallId, bay.col, bay.row, podTypeId) : { ok: false };
+    if (!res.ok) res = quickDeployPod(state, podTypeId);
+    if (!res.ok) break;
+    pods.push(res.pod);
+  }
+  return { ok: pods.length > 0, pods, reason: res.reason };
+}
+
+export const EXTENSION_MONTHS = 12;
+const EXTENSION_DISCOUNT = 0.07; // what the tenant charges you for certainty vs forecast spot
+
+// Put a group of pods on spot, a listed contract, the current tenant's 12-month extension, or sell them.
+export function applyLease(state, podIds, option) {
+  for (const id of podIds) {
+    if (option.id === 'sell') {
+      scrapPod(state, id);
+      continue;
+    }
+    const pod = state.pods.find((p) => p.id === id);
+    if (option.id === 'extend') {
+      Object.assign(pod, {
+        contractId: 'take_or_pay',
+        contractMonthsLeft: EXTENSION_MONTHS,
+        contractTotalMonths: EXTENSION_MONTHS,
+        contractMwYrM: option.rate,
+        isSecondLife: false
+      });
+    } else if (option.id !== pod.contractId) {
+      const res = assignContract(state, id, option.id);
+      if (!res.ok) return res;
+    }
+  }
+  return { ok: true };
+}
+
+// Every choice for a group of pods (owned, or about to be bought), each run through the same forecast.
+// req: { podTypeId, podIds, renewal } or { podTypeId, buy: count, bay }
+export function getLeaseOptions(state, req) {
+  const spec = getPodSpec(state.econ, req.podTypeId);
+  const start = forkState(state);
+  const ids = req.buy ? deployPods(start, req.podTypeId, req.buy, req.bay).pods.map((p) => p.id) : req.podIds;
+  if (!ids.length) return [];
+  const pods = start.pods.filter((p) => ids.includes(p.id));
+
+  const choices = [{ id: 'spot', name: 'Ride spot', term: 0, rate: null }];
+  if (req.renewal) {
+    const year = projectCash(start, { podIds: ids }).slice(0, EXTENSION_MONTHS).filter((r) => r.groupRev > 0);
+    const mw = pods.reduce((a, p) => a + p.itMw * (1 - (getHall(start, p.hallId).curtail || 0)), 0);
+    const rate = year.length ? ((year.reduce((a, r) => a + r.groupRev, 0) * 12) / year.length / mw / 1e6) * (1 - EXTENSION_DISCOUNT) : 0;
+    if (rate > 0) choices.push({ id: 'extend', name: 'Short extension', term: EXTENSION_MONTHS, rate });
+  }
+  for (const c of state.econ.contracts) {
+    if (c.id === 'spot' || !isContractEligible(state, spec, c)) continue;
+    choices.push({ id: c.id, name: c.name, term: c.duration_months, rate: getContractRate(state, c.id) });
+  }
+  if (!req.buy) choices.push({ id: 'sell', name: 'Sell them now', term: 0, rate: null });
+
+  const options = choices.map((o) => {
+    const s = forkState(start);
+    applyLease(s, ids, o);
+    const base = projectCash(s, { podIds: ids });
+    const stress = projectCash(s, { podIds: ids, spotMult: 1 - STRESS_SPOT_CUT });
+    const year = base.slice(0, 12);
+    const end = (rows) => (rows.length ? rows[rows.length - 1].nav : getNav(s));
+    return {
+      ...o,
+      proceeds: s.cash - start.cash,
+      netMo: year.length ? year.reduce((a, r) => a + r.groupNet, 0) / year.length : 0,
+      nav: end(base),
+      navStress: end(stress),
+      lowCashStress: Math.min(s.cash, ...stress.map((r) => r.cash)),
+      path: [getNav(s), ...base.map((r) => r.nav)]
+    };
+  });
+  // A tenant offer that can't cover power + colo isn't worth showing
+  const ext = options.findIndex((o) => o.id === 'extend' && o.netMo <= 0);
+  if (ext !== -1) options.splice(ext, 1);
+  const best = Math.max(...options.map((o) => o.nav));
+  const safest = Math.max(...options.map((o) => o.navStress));
+  for (const o of options) {
+    o.best = o.nav >= best - 1000;
+    o.safest = o.navStress >= safest - 1000;
+  }
+  return options;
+}
+
 export function stepMonth(state) {
   if (state.gameOver) return state;
 
@@ -1285,40 +1502,16 @@ export function stepMonth(state) {
       }
     }
 
-    let util = spec.base_util;
-    if (spec.vendor === 'AMD') {
-      util = Math.min(0.88, spec.base_util + state.rocmLevel * 0.075);
-    }
-    if (pod.contractId === 'take_or_pay' || pod.contractId === 'bank_cage' || pod.contractId === 'bridge') {
-      util = Math.min(0.95, 0.90 + state.salesLevel * 0.015);
-    } else {
-      util = Math.min(0.93, util + state.salesLevel * 0.03);
-      if (pod.typeId === 'a100' && state.month > 12) util *= 0.72;
-      if (pod.typeId === 'h100' && state.month > 30) util *= 0.85;
-      // Second-life aged pods face slightly thinner merchant utilization
-      if (pod.isSecondLife) util *= 0.90;
-    }
-    if (pod.faultMonths > 0) {
-      util *= spec.gpus_per_server === 72 ? 0.55 : 0.78;
-    }
-    const curtail = state.twitterMathActive ? 0 : hall.curtail || 0;
-    util *= 1 - curtail;
+    const { util, activeGpus, gross } = podGross(state, pod, spec, hall, state.spotPrices[pod.typeId] || spec.dec26_spot_hr, state.month);
     pod.lastUtil = util;
     weightedUtilNum += util * pod.itMw;
     weightedUtilDen += pod.itMw;
 
-    const activeGpus = pod.gpus * (1 - spares);
-    let revHr = state.spotPrices[pod.typeId] || spec.dec26_spot_hr;
-    let podGrossRev = 0;
+    let podGrossRev = gross;
+    const revHr = gross / Math.max(1, activeGpus * HOURS_PER_MONTH * util);
     const wasContracted = pod.contractId !== 'spot';
 
-    if (pod.contractId === 'spot') {
-      podGrossRev = activeGpus * HOURS_PER_MONTH * util * revHr;
-    } else {
-      const annRev = pod.itMw * (pod.contractMwYrM * 1e6);
-      podGrossRev = (annRev / 12) * (pod.faultMonths > 0 ? 0.85 : 1.0) * (1 - curtail); // curtailed hours = SLA credits
-      revHr = podGrossRev / Math.max(1, activeGpus * HOURS_PER_MONTH * util);
-
+    if (wasContracted) {
       if (pod.prepaidMonths > 0) {
         pod.prepaidMonths -= 1;
         podGrossRev = 0;
@@ -1341,18 +1534,7 @@ export function stepMonth(state) {
       }
     }
 
-    let podPower = 0;
-    let podColo = 0;
-    let podMaint = 0;
-    if (state.twitterMathActive) {
-      podPower = pod.itMw * 1000 * HOURS_PER_MONTH * 0.15 * 0.65;
-    } else {
-      const r = hallRates(state, hall);
-      podPower = pod.itMw * 1000 * r.pue * HOURS_PER_MONTH * r.power * (state.powerShockMonths > 0 ? state.powerShockMult : 1);
-      podColo = pod.itMw * 1000 * r.colo;
-      podMaint = (pod.bookCapex * facCosts.maint_annual_capex_pct) / 12;
-    }
-
+    const { power: podPower, colo: podColo, maint: podMaint } = podCosts(state, pod, hall, state.powerShockMonths > 0 ? state.powerShockMult : 1);
     const podCashOpex = podPower + podColo + podMaint;
     const cashOpexHr = podCashOpex / Math.max(1, activeGpus * HOURS_PER_MONTH);
     pod.lastRevHr = revHr;
@@ -1496,6 +1678,7 @@ export function stepMonth(state) {
     revPerMwYrM: totalActiveMw > 0.01 ? ((totalRev * 12) / totalActiveMw) / 1e6 : 0,
     spotRevenue: totalSpotRev,
     marginCalls,
+    nav: getNav(state),
     b200Spot: state.spotPrices.b200,
     h100Spot: state.spotPrices.h100
   };
@@ -1520,12 +1703,8 @@ export function stepMonth(state) {
 
 export function computeFinalScore(state) {
   const years = Math.max(0.5, state.month / 12);
-  const hardwareResidual = state.pods.reduce((acc, p) => {
-    const remLife = Math.max(0, 1 - p.ageMonths / 72);
-    return acc + p.bookCapex * remLife * (p.paradox ? 0.1 : 0.48);
-  }, 0);
-  const nav = state.cash + hardwareResidual - getTotalDebt(state);
-  const finalVal = state.bankrupt ? 0 : Math.max(0, Math.max(nav, state.lastPnL.equityValue * 0.75));
+  const nav = getNav(state);
+  const finalVal = state.bankrupt ? 0 : Math.max(0, nav);
   const moic = finalVal / state.startEquity;
   const irr = state.bankrupt ? -1.0 : Math.pow(Math.max(0.01, moic), 1 / years) - 1;
 
